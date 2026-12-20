@@ -127,7 +127,8 @@ class StubOpenCode:
         self.pid += 1
         self.active.clear()
 
-    def finish(self, session_id: str, outcome: str = "succeeded", error: dict[str, Any] | None = None) -> None:
+    def finish(self, session_id: str, outcome: str = "succeeded", error: dict[str, Any] | None = None,
+               text: str | None = None) -> None:
         with self.lock:
             s = self.sessions[session_id]
             self.active.discard(session_id)
@@ -137,7 +138,8 @@ class StubOpenCode:
             msg: dict[str, Any] = {"id": "msg_a" + str(len(self.messages[session_id])) + session_id[-6:],
                                    "time": {"created": now_ms(), "completed": now_ms()}, "type": "assistant",
                                    "agent": s.get("agent", "build"), "model": dict(s["model"]),
-                                   "content": [], "finish": "error" if error else "stop"}
+                                   "content": [{"type": "text", "text": text}] if text else [],
+                                   "finish": "error" if error else "stop"}
             if error:
                 msg["error"] = error
             if error and self.fail_mode == "idle":

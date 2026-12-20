@@ -72,6 +72,10 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
     def get_task_status(task_id: str) -> CallToolResult:
         return _result(lambda: svc().get_task_status(task_id))
 
+    @server.tool(description="Text of the task session's latest assistant reply (read-only; tool calls omitted).")
+    def get_task_output(task_id: str, max_chars: int = 8000) -> CallToolResult:
+        return _result(lambda: svc().get_task_output(task_id, max_chars))
+
     @server.tool(description="List tasks (no backend calls).")
     def list_tasks(project_id: str | None = None, state: str | None = None, limit: int = 50,
                    cursor: int = 0) -> CallToolResult:

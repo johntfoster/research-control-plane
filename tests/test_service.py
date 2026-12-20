@@ -384,3 +384,28 @@ def test_not_implemented_tools(svc):
         with pytest.raises(RcpError) as err:
             fn()
         assert err.value.code == "NOT_IMPLEMENTED"
+
+
+# reading the answer back (P3 finding) -------------------------------------------------------------
+def test_task_output_returns_latest_assistant_text(svc, stub):
+    t = start(svc, key="out-1")
+    out = svc.get_task_output(t["task_id"])
+    assert out["text"] == "" and out["message_id"] is None  # no text yet: stub reply had none
+    svc.send_task_message(t["task_id"], "summarize", "out-1-fu")
+    stub.finish(t["session_id"], text="- milestone: freeze candidate\n- pending: GPU verification")
+    out = svc.get_task_output(t["task_id"])
+    assert out["text"].startswith("- milestone") and out["model"] == "claude-agent/opus"
+    assert out["session_id"] == t["session_id"] and out["truncated"] is False
+    short = svc.get_task_output(t["task_id"], max_chars=5)
+    assert short["text"] == "- mil" and short["truncated"] is True
+    assert stub.violations == []
+
+
+def test_task_output_rejects_bad_limit_and_unknown_task(svc):
+    with pytest.raises(RcpError) as e:
+        svc.get_task_output("t-missing")
+    assert e.value.code == "TASK_NOT_FOUND"
+    t = start(svc, key="out-2")
+    with pytest.raises(RcpError) as e:
+        svc.get_task_output(t["task_id"], max_chars=0)
+    assert e.value.code == "INVALID_ARGUMENT"

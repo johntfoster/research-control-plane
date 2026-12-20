@@ -13,6 +13,7 @@ from conftest import make_config
 
 EXPECTED_TOOLS = {
     "list_projects", "get_project", "get_project_status", "start_project_task", "get_task_status",
+    "get_task_output",
     "list_tasks", "send_task_message", "cancel_task", "list_artifacts", "get_artifact", "register_artifact",
     "search_research", "submit_knowledge_candidate",
 }

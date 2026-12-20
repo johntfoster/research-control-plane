@@ -297,6 +297,35 @@ class Service:
             task = self.reconcile_task(task)
         return self._view(task, detail=True)
 
+    def get_task_output(self, task_id: str, max_chars: int = 8000) -> dict[str, Any]:
+        """Text of the task session's most recent assistant reply (read-only).
+
+        Returns the final text parts of the newest assistant message that has text, plus its
+        message ID and model. Tool calls and reasoning are omitted. The state is reported as
+        stored; call get_task_status first for a reconciled state.
+        """
+        if max_chars < 1 or max_chars > 64000:
+            raise RcpError("INVALID_ARGUMENT", "max_chars must be between 1 and 64000")
+        task = self._task(task_id)
+        result: dict[str, Any] = {"task_id": task["task_id"], "session_id": task.get("session_id"),
+                                  "state": task["state"], "message_id": None, "model": None,
+                                  "text": "", "truncated": False}
+        if not task.get("session_id"):
+            return result
+        messages = self._require_backend().messages(task["session_id"])
+        newest = sorted(messages, key=lambda m: (m.get("time") or {}).get("created") or 0, reverse=True)
+        for m in newest:
+            if m.get("type") != "assistant":
+                continue
+            text = "".join(c.get("text", "") for c in (m.get("content") or []) if c.get("type") == "text").strip()
+            if not text:
+                continue
+            model = m.get("model") or {}
+            result.update(message_id=m.get("id"), text=text[:max_chars], truncated=len(text) > max_chars,
+                          model=f"{model.get('providerID')}/{model.get('id')}" if model else None)
+            break
+        return result
+
     def list_tasks(self, project_id: str | None = None, state: str | None = None,
                    limit: int = 50, cursor: int = 0) -> dict[str, Any]:
         rows = self.store.list_tasks(project_id, state, limit + 1, cursor)

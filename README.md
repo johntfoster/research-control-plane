@@ -1,0 +1,116 @@
+# research-control-plane
+
+Coordinates a portfolio of research repositories on one research server. It finds the
+projects, routes a task to the right repository and skills, and runs it in a persistent
+[OpenCode](https://opencode.ai) 2.x session that you can also open yourself from the
+terminal, the web UI or the phone app. Git repositories hold the science; this tool only
+coordinates.
+
+- **Registry** (read-only): every top-level directory under the research root that has a
+  valid `research-project.yml` (schema from
+  [research-agent-workflows](https://github.com/johntfoster/research-agent-workflows)).
+- **Tasks**: project + objective + role + model + deliverables + idempotency key. Read-only
+  roles run at the project root with edits denied. Write roles get their own Git worktree on
+  branch `rcp/<task-id>` and can never touch the primary checkout.
+- **OpenCode adapter**: talks only to the loopback OpenCode server owned by the current user.
+  Session and first-message IDs are derived from the idempotency key, so retries never
+  duplicate work.
+- **Bridge**: `rcp-mcp`, a stdio MCP server for the research-director agent. There is no
+  shell tool.
+
+Status: P2 (built and live-piloted). See [implementation-status.md](implementation-status.md).
+
+## Install
+
+```bash
+uv sync                    # Python 3.12, creates .venv
+uv run pytest -q           # offline suite: real git + SQLite + schema-enforcing OpenCode stub
+RCP_LIVE=1 uv run pytest -q tests/live   # read-only checks against your OpenCode server
+```
+
+## Configure
+
+```bash
+mkdir -p ~/.config/research-control-plane && chmod 700 ~/.config/research-control-plane
+cp config.example/config.yaml ~/.config/research-control-plane/config.yaml
+```
+
+Edit the copy; it is untracked. `RCP_CONFIG=/path/to.yaml` selects another file. The schema
+is [`schemas/config.schema.json`](schemas/config.schema.json), and unknown keys are refused.
+Defaults are safe:
+
+- `enable_execution: false`: nothing is sent to OpenCode;
+- `projects: {}`: no project may run tasks (fail closed);
+- only the `claude-agent` and `openai` providers are allowed, plus any you list.
+
+The OpenCode password is read from OpenCode's own `service.json` when each call is made. It
+is never logged, returned or stored. `opencode.base_url` may only be an `http://` loopback
+URL; the remote-access tunnel is never used.
+
+## Use
+
+```bash
+uv run rcp projects                     # discovered projects, manifest validity, git state
+uv run rcp layout                       # nested projects / non-project dirs (flat-root check)
+uv run rcp status <project>             # manifest verification + next_milestone + GOAL/plan + git
+uv run rcp route <project> "<objective>"   # skills/profiles exactly as agentctl would route
+uv run rcp models                       # model policy vs. what the server offers
+uv run rcp start <project> "<objective>" --role researcher --key <idempotency-key>
+uv run rcp task <task-id>               # reconciled state, approvals, turns, models used
+uv run rcp send <task-id> "<message>" --key <key> [--mode steer|queue]
+uv run rcp cancel <task-id>             # cancelled only after the server confirms
+uv run rcp reconcile                    # re-check every open task (run after restarts)
+uv run rcp profile <project> latex-pdf  # resolve a named build profile (no execution yet)
+uv run rcp register-artifact <task-id> pdf build/main.pdf
+```
+
+Open a task's live session yourself: `opencode -s <session-id>` (TUI on the same background
+server), or find the `[rcp] <project>: <objective>` title in the web UI or phone app.
+
+Roles: `researcher` and `math-reviewer` are read-only. `implementer`,
+`reproducibility-reviewer`, `manuscript-editor` and `publication` write in their own
+worktree. Write roles must ask before running shell commands.
+
+Task states: `queued → starting → running → waiting_for_approval | waiting_for_review |
+succeeded | failed | cancelling → cancelled`, plus `unknown` / `unavailable` while
+reconciling. A task reaches `succeeded` only when the turn finished **and** every declared
+deliverable exists. Otherwise it waits for review.
+
+## Enable execution (operator checklist)
+
+1. Add the project under `projects:` with a `classification`. Add `allow_write: true` only
+   if write roles are wanted.
+2. Set `enable_execution: true`.
+3. Run `uv run rcp models` and check that the default and fallback models are listed and
+   active.
+4. Start a read-only task first. Then open its session with `opencode -s <id>` and check it.
+
+## Wire the bridge into OpenClaw (P3; needs approval)
+
+Add an `mcp.servers` entry running `uv run --project <repo> rcp-mcp` (stdio), and restrict
+it to the research-director agent through tool policy. On startup the bridge reconciles
+every open task.
+
+## Rollback
+
+- Disable: remove the MCP entry, or set `enable_execution: false`.
+- State: `~/.local/state/research-control-plane/` can be deleted; task history is lost but
+  projects are not.
+- Sessions created by the bridge are titled `[rcp] …` and carry `metadata.rcp_task_id`.
+  Delete them in OpenCode if wanted. No other session is ever modified.
+- Worktrees: `git worktree remove <worktree_root>/<project>/<task-id>`, then
+  `git branch -D rcp/<task-id>`. Primary checkouts are never written.
+
+## Repository layout
+
+```
+src/research_control_plane/   config, registry, status, routing, policy, worktrees, store,
+                              profiles, artifacts, service, cli, mcp_server, backends/opencode
+src/research_control_plane/schemas/   config / task-view / artifact JSON schemas (schemas/ → link)
+tests/                        unit + contract tests (stub enforces the pinned OpenAPI document)
+tests/live/                   RCP_LIVE=1 read-only checks against the real server
+scripts/mcp_call.py           call one bridge tool over stdio, as an MCP client would
+roles/research-director.md    director operating notes (draft for P3)
+```
+
+License: Apache-2.0.

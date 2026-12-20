@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rcp artifact record",
+  "type": "object",
+  "required": [
+    "artifact_id",
+    "project_id",
+    "task_id",
+    "kind",
+    "relative_path",
+    "media_type",
+    "sha256",
+    "source_commit",
+    "review_state",
+    "files",
+    "links"
+  ],
+  "properties": {
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^art-[0-9a-f]{16}$"
+    },
+    "project_id": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "pdf",
+        "preprint_site",
+        "html_report",
+        "markdown_note",
+        "figure",
+        "data",
+        "log"
+      ]
+    },
+    "relative_path": {
+      "type": "string",
+      "not": {
+        "pattern": "(^/|(^|/)\\.\\.(/|$))"
+      }
+    },
+    "media_type": {
+      "type": "string"
+    },
+    "is_directory": {
+      "enum": [
+        0,
+        1
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "bytes"
+        ]
+      }
+    },
+    "source_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "source_dirty": {
+      "enum": [
+        0,
+        1
+      ]
+    },
+    "build_profile": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "links": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^art-"
+      }
+    },
+    "classification": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "review_state": {
+      "enum": [
+        "unreviewed",
+        "accepted",
+        "rejected"
+      ]
+    }
+  }
+}

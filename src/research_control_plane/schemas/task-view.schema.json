@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rcp task view (get_task_status / start_project_task result)",
+  "type": "object",
+  "required": [
+    "task_id",
+    "project_id",
+    "role",
+    "objective",
+    "state",
+    "session_id",
+    "title",
+    "directory",
+    "model",
+    "write",
+    "backend",
+    "session_ref",
+    "idempotency_key"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^t-[0-9a-f]{16}$"
+    },
+    "project_id": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "objective": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "queued",
+        "starting",
+        "running",
+        "waiting_for_approval",
+        "waiting_for_review",
+        "cancelling",
+        "cancelled",
+        "succeeded",
+        "failed",
+        "unknown",
+        "unavailable"
+      ]
+    },
+    "state_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "review_state": {
+      "enum": [
+        "unreviewed",
+        "accepted",
+        "rejected"
+      ]
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^ses_rcp[0-9a-f]{23}$"
+    },
+    "title": {
+      "type": "string",
+      "pattern": "^\\[rcp\\] "
+    },
+    "directory": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "branch": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^rcp/t-"
+    },
+    "model": {
+      "type": "string",
+      "pattern": "^[^/]+/.+$"
+    },
+    "write": {
+      "type": "boolean"
+    },
+    "routed_skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "attached_skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pending_approvals": {
+      "type": "array"
+    },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "backend": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "session_ref": {
+      "type": "object",
+      "required": [
+        "session_id",
+        "attach"
+      ]
+    },
+    "duplicate": {
+      "type": "boolean"
+    }
+  }
+}

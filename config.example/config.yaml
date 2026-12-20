@@ -1,0 +1,28 @@
+# research-control-plane host config — copy to ~/.config/research-control-plane/config.yaml
+# (untracked). Validated by schemas/config.schema.json. Every omitted key has a safe default.
+
+roots: [~/projects/research]          # approved research roots; one project per top-level dir
+max_depth: 1                          # 1 = flat root; 2 only while nested collections remain
+state_dir: ~/.local/state/research-control-plane      # SQLite task store (never in Git)
+worktree_root: ~/projects/research/.worktrees/rcp     # write tasks: <root>/<project>/<task-id>
+shared_core: ~/projects/research/research-agent-workflows   # fallback research-project schema
+
+enable_execution: false               # nothing reaches OpenCode until this is true
+task_wall_clock_hours: 24             # a task pauses for review after this much wall-clock time
+
+opencode:
+  service_file: ~/.config/opencode/service.json   # password read at call time, never logged
+  base_url: null                      # null = discover the single loopback server this user owns
+
+models:
+  default: claude-agent/opus          # Opus 5.5 via OpenCode's claude-agent provider
+  fallback: ollama-local/qwen4:35b-a3b  # host-specific local model used when a provider fails
+  allowed_providers: [claude-agent, ollama-local, openai]   # everything else is refused
+
+# Fail closed: only projects listed here (with a classification) can run tasks.
+projects:
+  example-paper:
+    classification: unpublished-research
+    allow_write: false                # true lets write roles run in their own worktrees
+    build_profiles: [latex-pdf, preprint-site]
+    # allowed_providers: [ollama-local]   # optional: narrow the global list for this project

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.db
+*.db-*
+*.sqlite
+state/
+.openclaw/
+config.yaml
+!config.example/config.yaml

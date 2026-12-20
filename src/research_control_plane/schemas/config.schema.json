@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "research-control-plane host config",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "roots": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "max_depth": {
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "skip_dirs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "state_dir": {
+      "type": "string"
+    },
+    "worktree_root": {
+      "type": "string"
+    },
+    "shared_core": {
+      "type": "string"
+    },
+    "enable_execution": {
+      "type": "boolean"
+    },
+    "task_wall_clock_hours": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "opencode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_file": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^http://(127\\.[0-9.]+|localhost|\\[::1\\])(:[0-9]+)?/?$"
+        },
+        "timeout_seconds": {
+          "type": "number"
+        },
+        "skill_snapshot_retries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "skill_snapshot_delay_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "default"
+      ],
+      "properties": {
+        "default": {
+          "type": "string",
+          "pattern": "^[^/]+/.+$"
+        },
+        "fallback": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^/]+/.+$"
+        },
+        "allowed_providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "write": {
+            "type": "boolean"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "shell": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ]
+          }
+        }
+      }
+    },
+    "projects": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "classification"
+        ],
+        "properties": {
+          "classification": {
+            "type": "string"
+          },
+          "allow_write": {
+            "type": "boolean"
+          },
+          "allowed_providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "build_profiles": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "latex-pdf",
+                "preprint-site",
+                "preprint-preview",
+                "env-build"
+              ]
+            }
+          },
+          "relationships": {
+            "type": "array"
+          }
+        }
+      }
+    },
+    "build_profiles": {
+      "type": "object"
+    }
+  }
+}

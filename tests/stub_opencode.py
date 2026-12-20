@@ -46,7 +46,7 @@ ROUTES = [
     ("post", "/api/session/{sessionID}/model"), ("post", "/api/session/{sessionID}/interrupt"),
     ("get", "/api/session/{sessionID}/permission"), ("get", "/api/session/{sessionID}/message"),
     ("get", "/api/session/{sessionID}/inbox"), ("get", "/api/session/{sessionID}/form"),
-    ("get", "/api/skill"), ("get", "/api/model"),
+    ("get", "/api/skill"), ("get", "/api/model"), ("get", "/api/location"), ("get", "/api/project"),
 ]
 
 
@@ -83,6 +83,7 @@ class StubOpenCode:
         self.skills: dict[str, list[dict[str, Any]]] = {}
         self.forms: dict[str, list[dict[str, Any]]] = {}
         self.skill_queries: dict[str, int] = {}
+        self.projects: dict[str, dict[str, Any]] = {}  # canonical directory -> Project
         self.auto_complete = True
         self.fail_models: set[str] = set()  # provider/model refs that fail with a provider error
         self.fail_mode = "assistant"  # or "idle": failure before any output (provider.no-route)
@@ -215,6 +216,17 @@ class StubOpenCode:
             return 200, {"version": "2.6.5", "pid": self.pid, "hostname": "stub", "urls": [], "paths": {"tmp": "/tmp"}}
         if template == "/api/model":
             return 200, {"location": {"directory": "/"}, "data": MODELS}
+        if template == "/api/project":
+            return 200, list(self.projects.values())
+        if template == "/api/location":
+            directory = q.get("location[directory]", "/")
+            if directory not in self.projects:
+                t = int(now_ms())
+                self.projects[directory] = {"id": "prj" + str(len(self.projects)), "canonical": directory,
+                                            "time": {"created": t, "updated": t, "active": t}, "sandboxes": []}
+            proj = self.projects[directory]
+            return 200, {"directory": directory, "project": {"id": proj["id"], "directory": directory,
+                                                             "canonical": directory}}
         if template == "/api/skill":
             directory = q.get("location[directory]", "/")
             self.skill_queries[directory] = self.skill_queries.get(directory, 0) + 1

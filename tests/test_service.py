@@ -409,3 +409,17 @@ def test_task_output_rejects_bad_limit_and_unknown_task(svc):
     with pytest.raises(RcpError) as e:
         svc.get_task_output(t["task_id"], max_chars=0)
     assert e.value.code == "INVALID_ARGUMENT"
+
+
+# OpenCode project menu ------------------------------------------------------------------------
+def test_sync_backend_projects_registers_git_projects_once(svc, stub, research_root):
+    preview = svc.sync_backend_projects(dry_run=True)
+    assert stub.projects == {} and preview["counts"].get("would_register", 0) >= 2
+    first = svc.sync_backend_projects()
+    registered = {r["directory"] for r in first["projects"] if r["action"] == "registered"}
+    assert str(research_root / "alpha") in registered and str(research_root / "beta") in registered
+    assert set(stub.projects) == registered
+    again = svc.sync_backend_projects()
+    assert again["counts"].get("registered", 0) == 0
+    assert again["counts"]["already_present"] == len(registered)
+    assert stub.violations == []

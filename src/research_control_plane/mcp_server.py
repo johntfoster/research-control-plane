@@ -76,6 +76,10 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
     def get_task_output(task_id: str, max_chars: int = 8000) -> CallToolResult:
         return _result(lambda: svc().get_task_output(task_id, max_chars))
 
+    @server.tool(description="Register every project in OpenCode's project menu (idempotent; dry_run to preview).")
+    def sync_backend_projects(dry_run: bool = False) -> CallToolResult:
+        return _result(lambda: svc().sync_backend_projects(dry_run))
+
     @server.tool(description="List tasks (no backend calls).")
     def list_tasks(project_id: str | None = None, state: str | None = None, limit: int = 50,
                    cursor: int = 0) -> CallToolResult:

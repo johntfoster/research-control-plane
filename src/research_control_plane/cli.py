@@ -56,6 +56,8 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("task_id")
     c.add_argument("--reason")
     sub.add_parser("reconcile", help="reconcile every non-terminal task")
+    os_ = sub.add_parser("opencode-sync", help="register every project in OpenCode's project menu")
+    os_.add_argument("--dry-run", action="store_true")
     a = sub.add_parser("artifacts")
     a.add_argument("--project")
     a.add_argument("--task")
@@ -89,6 +91,7 @@ def run(args: argparse.Namespace) -> Any:
         case "send": return svc.send_task_message(args.task_id, args.message, args.key, args.mode)
         case "cancel": return svc.cancel_task(args.task_id, args.reason)
         case "reconcile": return svc.reconcile_all()
+        case "opencode-sync": return svc.sync_backend_projects(args.dry_run)
         case "artifacts": return svc.list_artifacts(args.project, args.task)
         case "register-artifact":
             links = dict(item.split("=", 1) for item in args.link)

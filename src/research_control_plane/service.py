@@ -53,6 +53,8 @@ class Backend(Protocol):  # the subset of OpenCodeBackend the service relies on
     def messages(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]: ...
     def list_skills(self, directory: str) -> list[dict[str, Any]]: ...
     def list_models(self) -> list[dict[str, Any]]: ...
+    def list_backend_projects(self) -> list[dict[str, Any]]: ...
+    def ensure_project(self, directory: str) -> dict[str, Any]: ...
 
 
 def _sha(value: Any) -> str:
@@ -112,6 +114,37 @@ class Service:
 
     def get_project_status(self, project_id: str) -> dict[str, Any]:
         return project_status(self.registry.get(project_id), self.config)
+
+    def sync_backend_projects(self, dry_run: bool = False) -> dict[str, Any]:
+        """Make every registered project a project in OpenCode (its project menu).
+
+        OpenCode creates a project the first time a location inside a Git checkout is resolved.
+        Registered projects whose directory is not yet known to OpenCode are resolved once.
+        Non-Git directories are skipped (OpenCode cannot make them projects). Idempotent.
+        """
+        backend = self._require_backend()
+        known = {p["canonical"] for p in backend.list_backend_projects()}
+        results: list[dict[str, Any]] = []
+        for project in self.registry.list_projects(with_git=False)["projects"]:
+            directory = project["directory"]
+            row = {"project_id": project["id"], "directory": directory, "valid": project["valid"]}
+            if not (Path(directory) / ".git").exists():
+                row["action"] = "skipped_not_git"
+            elif directory in known:
+                row["action"] = "already_present"
+            elif dry_run:
+                row["action"] = "would_register"
+            else:
+                info = backend.ensure_project(directory)
+                if info.get("canonical") != directory:
+                    raise RcpError("BACKEND_ERROR", "OpenCode resolved the project to a different directory",
+                                   directory=directory, canonical=info.get("canonical"))
+                row.update(action="registered", backend_project_id=info.get("project_id"))
+            results.append(row)
+        counts: dict[str, int] = {}
+        for row in results:
+            counts[row["action"]] = counts.get(row["action"], 0) + 1
+        return {"dry_run": dry_run, "counts": counts, "projects": results}
 
     def layout(self) -> dict[str, Any]:
         return self.registry.layout()

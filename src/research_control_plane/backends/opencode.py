@@ -196,6 +196,24 @@ class OpenCodeBackend:
     def delete_session(self, session_id: str) -> None:
         self.request("DELETE", f"/api/session/{session_id}")
 
+    # projects --------------------------------------------------------------------------------
+    def list_backend_projects(self) -> list[dict[str, Any]]:
+        """Projects OpenCode knows (shown in its project menu); archived ones excluded."""
+        data = self.request("GET", "/api/project", unwrap=False) or []
+        return [{"id": p.get("id"), "canonical": p.get("canonical")} for p in data]
+
+    def ensure_project(self, directory: str) -> dict[str, Any]:
+        """Resolve ``directory`` as a location; OpenCode registers a Git checkout as a project.
+
+        This is the same call its clients make when a folder is opened. It reads only; nothing
+        in the checkout changes.
+        """
+        info = self.request("GET", "/api/location", params={"location[directory]": directory},
+                            unwrap=False) or {}
+        project = info.get("project") or {}
+        return {"directory": info.get("directory"), "project_id": project.get("id"),
+                "canonical": project.get("canonical")}
+
     # catalog ---------------------------------------------------------------------------------
     def list_skills(self, directory: str) -> list[dict[str, Any]]:
         """Skills OpenCode registered for ``directory``.

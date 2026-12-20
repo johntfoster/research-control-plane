@@ -1,0 +1,347 @@
+{
+  "version": 1,
+  "harnesses": {
+    "claude": {
+      "skills_dir": ".claude/skills"
+    },
+    "codex": {
+      "skills_dir": ".agents/skills"
+    },
+    "copilot": {
+      "skills_dir": ".github/skills"
+    },
+    "opencode": {
+      "skills_dir": ".opencode/skills"
+    },
+    "codex-legacy": {
+      "skills_dir": ".codex/skills"
+    }
+  },
+  "routes": [
+    {
+      "any": [
+        "scientific authority",
+        "superseded formulation",
+        "resolve authority",
+        "resume research"
+      ],
+      "skills": [
+        "scientific-authority-resolver"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "author correction",
+        "correction regression",
+        "preserve corrections"
+      ],
+      "skills": [
+        "author-correction-regression-guard"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "numerical troubleshooting",
+        "diagnose convergence",
+        "unexpected simulation",
+        "conservation discrepancy"
+      ],
+      "skills": [
+        "hypothesis-driven-numerical-troubleshooting"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "review convergence",
+        "review churn",
+        "recurring review",
+        "review cycle convergence"
+      ],
+      "skills": [
+        "review-cycle-convergence-controller"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "portfolio",
+        "chief of staff"
+      ],
+      "skills": [
+        "research-chief-of-staff",
+        "portfolio-status-publisher"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "engineering review",
+        "editorial review"
+      ],
+      "skills": [
+        "foster-engineering-reviewer"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "session ledger",
+        "session history"
+      ],
+      "skills": [
+        "session-ledger-builder"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "bootstrap paper",
+        "new paper repository"
+      ],
+      "skills": [
+        "paper-repository-bootstrapper"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "workflow pin",
+        "dependency update"
+      ],
+      "skills": [
+        "research-dependency-manager"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "companion site"
+      ],
+      "skills": [
+        "companion-site-builder"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "live preview",
+        "html preview",
+        "preview question",
+        "ask_inbox",
+        "start the preview",
+        "start preview",
+        "preview watcher",
+        "start the watcher",
+        "open the preview",
+        "stop the preview",
+        "preview server",
+        "ask router",
+        "preview extension",
+        "preprint preview"
+      ],
+      "skills": [
+        "preprint-preview",
+        "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "preprint site",
+        "paper website",
+        "html preprint",
+        "margin note",
+        "equation popup",
+        "site.json",
+        "figure lightbox",
+        "enlarge figure"
+      ],
+      "skills": [
+        "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "matplotlib",
+        "pgf figure",
+        "plot",
+        "figure font",
+        "figure fonts",
+        "make a figure",
+        "regenerate figure",
+        "texfig",
+        "chart"
+      ],
+      "skills": [
+        "matplotlib-pgf-figures"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "codespace",
+        "devcontainer"
+      ],
+      "skills": [
+        "codespace-reproducer"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "submission release"
+      ],
+      "skills": [
+        "submission-release-orchestrator"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "reviewer response"
+      ],
+      "skills": [
+        "review-response-manager"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "verification matrix"
+      ],
+      "skills": [
+        "verification-matrix-orchestrator"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "commit",
+        "checkpoint",
+        "record changes in git"
+      ],
+      "skills": [
+        "commit"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "equation",
+        "notation",
+        "derivation",
+        "manuscript",
+        "latex"
+      ],
+      "skills": [
+        "latex-manuscript-request-router"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "citation",
+        "bibliography",
+        "source paper",
+        "literature"
+      ],
+      "skills": [
+        "latex-citation-verifier",
+        "canonical-reference-finder"
+      ],
+      "profiles": [
+        "research"
+      ]
+    },
+    {
+      "any": [
+        "build moose",
+        "run moose",
+        "moose application",
+        "moose test",
+        "kernel",
+        "material"
+      ],
+      "skills": [
+        "setup-moose-conda",
+        "moose-residual-traceability-planner"
+      ],
+      "profiles": [
+        "moose"
+      ]
+    },
+    {
+      "any": [
+        "manuscript acceptance",
+        "review and deliver",
+        "acceptance cycle",
+        "reviewer cycle",
+        "peer review cycle"
+      ],
+      "skills": [
+        "manuscript-acceptance-cycle"
+      ],
+      "profiles": []
+    }
+  ],
+  "profiles": {
+    "manuscript": {
+      "description": "LaTeX manuscript interpretation, editing, equation integrity, notation, and narrative review.",
+      "triggers": [
+        "manuscript",
+        "latex",
+        "equation",
+        "notation",
+        "derivation",
+        "writing"
+      ],
+      "skills": [
+        "latex-*",
+        "manuscript-*",
+        "foster-technical-prose"
+      ],
+      "checks": [],
+      "provision": []
+    },
+    "research": {
+      "description": "Research-PDF ingestion, source evaluation, and citation verification.",
+      "triggers": [
+        "research pdf",
+        "source paper",
+        "citation",
+        "bibliography",
+        "literature"
+      ],
+      "skills": [
+        "latex-research-ingest",
+        "latex-citation-verifier",
+        "canonical-reference-finder"
+      ],
+      "checks": [],
+      "provision": []
+    },
+    "moose": {
+      "description": "MOOSE environment, build, test, and equation-to-residual traceability.",
+      "triggers": [
+        "moose",
+        "kernel",
+        "material",
+        "finite element",
+        "simulation",
+        "run tests"
+      ],
+      "skills": [
+        "moose-*",
+        "setup-moose-*"
+      ],
+      "checks": [],
+      "provision": []
+    }
+  }
+}

@@ -1,0 +1,356 @@
+[
+ {
+  "id": "gpt-6.1-sol",
+  "modelID": "gpt-6.1-sol",
+  "providerID": "openai",
+  "type": "chat",
+  "family": "gpt-sol",
+  "name": "GPT-6.1 Sol",
+  "compatibility": {
+   "supportsEffortUpdates": true
+  },
+  "package": "@opencode/ai/providers/openai/responses",
+  "capabilities": {
+   "tools": true,
+   "freeform": [
+    "text",
+    "lark",
+    "regex"
+   ],
+   "input": [
+    "text",
+    "image",
+    "pdf"
+   ],
+   "output": [
+    "text"
+   ],
+   "temperature": false
+  },
+  "variants": [
+   {
+    "id": "low",
+    "settings": {
+     "reasoningEffort": "low",
+     "reasoningSummary": "auto",
+     "include": [
+      "reasoning.encrypted_content"
+     ]
+    }
+   },
+   {
+    "id": "medium",
+    "settings": {
+     "reasoningEffort": "medium",
+     "reasoningSummary": "auto",
+     "include": [
+      "reasoning.encrypted_content"
+     ]
+    }
+   },
+   {
+    "id": "high",
+    "settings": {
+     "reasoningEffort": "high",
+     "reasoningSummary": "auto",
+     "include": [
+      "reasoning.encrypted_content"
+     ]
+    }
+   },
+   {
+    "id": "xhigh",
+    "settings": {
+     "reasoningEffort": "xhigh",
+     "reasoningSummary": "auto",
+     "include": [
+      "reasoning.encrypted_content"
+     ]
+    }
+   },
+   {
+    "id": "max",
+    "settings": {
+     "reasoningEffort": "max",
+     "reasoningSummary": "auto",
+     "include": [
+      "reasoning.encrypted_content"
+     ]
+    }
+   }
+  ],
+  "time": {
+   "released": 1790640000000
+  },
+  "cost": [],
+  "status": "active",
+  "enabled": true,
+  "limit": {
+   "context": 628000,
+   "input": 500000,
+   "output": 128000
+  }
+ },
+ {
+  "id": "big-pickle",
+  "modelID": "big-pickle",
+  "providerID": "opencode",
+  "type": "chat",
+  "family": "big-pickle",
+  "name": "Big Pickle",
+  "compatibility": {
+   "reasoningField": "reasoning_content"
+  },
+  "package": "@opencode/ai/providers/openai-compatible",
+  "capabilities": {
+   "tools": true,
+   "input": [
+    "text"
+   ],
+   "output": [
+    "text"
+   ],
+   "temperature": true
+  },
+  "variants": [],
+  "time": {
+   "released": 1760659200000
+  },
+  "cost": [
+   {
+    "input": 0,
+    "output": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  ],
+  "status": "active",
+  "enabled": true,
+  "limit": {
+   "context": 200000,
+   "input": 160000,
+   "output": 32000
+  }
+ },
+ {
+  "id": "opus",
+  "modelID": "opus",
+  "providerID": "claude-agent",
+  "family": "claude-opus",
+  "name": "Claude Opus",
+  "package": "aisdk:@opencode/claude-agent",
+  "capabilities": {
+   "tools": true,
+   "input": [
+    "text",
+    "image",
+    "pdf"
+   ],
+   "output": [
+    "text"
+   ]
+  },
+  "variants": [
+   {
+    "id": "low",
+    "settings": {
+     "effort": "low"
+    }
+   },
+   {
+    "id": "medium",
+    "settings": {
+     "effort": "medium"
+    }
+   },
+   {
+    "id": "high",
+    "settings": {
+     "effort": "high"
+    }
+   },
+   {
+    "id": "xhigh",
+    "settings": {
+     "effort": "xhigh"
+    }
+   },
+   {
+    "id": "max",
+    "settings": {
+     "effort": "max"
+    }
+   }
+  ],
+  "experimental": {
+   "defaultVariant": "medium"
+  },
+  "time": {
+   "released": 0
+  },
+  "cost": [],
+  "status": "active",
+  "enabled": true,
+  "limit": {
+   "context": 432000,
+   "output": 0
+  }
+ },
+ {
+  "id": "claude-opus-5",
+  "modelID": "claude-opus-5",
+  "providerID": "claude-agent",
+  "family": "claude-opus",
+  "name": "Claude Opus 5",
+  "package": "aisdk:@opencode/claude-agent",
+  "capabilities": {
+   "tools": true,
+   "input": [
+    "text",
+    "image",
+    "pdf"
+   ],
+   "output": [
+    "text"
+   ]
+  },
+  "variants": [
+   {
+    "id": "low",
+    "settings": {
+     "effort": "low"
+    }
+   },
+   {
+    "id": "medium",
+    "settings": {
+     "effort": "medium"
+    }
+   },
+   {
+    "id": "high",
+    "settings": {
+     "effort": "high"
+    }
+   },
+   {
+    "id": "xhigh",
+    "settings": {
+     "effort": "xhigh"
+    }
+   },
+   {
+    "id": "max",
+    "settings": {
+     "effort": "max"
+    }
+   }
+  ],
+  "time": {
+   "released": 0
+  },
+  "cost": [],
+  "status": "deprecated",
+  "enabled": true,
+  "limit": {
+   "context": 432000,
+   "output": 0
+  }
+ },
+ {
+  "id": "qwen3:30b-a3b",
+  "modelID": "qwen3:30b-a3b",
+  "providerID": "ollama-laptop",
+  "name": "Qwen3 30B-A3B",
+  "package": "@opencode/ai/providers/openai-compatible",
+  "capabilities": {
+   "tools": true,
+   "input": [
+    "text",
+    "image"
+   ],
+   "output": [
+    "text"
+   ]
+  },
+  "variants": [
+   {
+    "id": "low",
+    "settings": {
+     "reasoningEffort": "low"
+    }
+   },
+   {
+    "id": "medium",
+    "settings": {
+     "reasoningEffort": "medium"
+    }
+   },
+   {
+    "id": "high",
+    "settings": {
+     "reasoningEffort": "high"
+    }
+   }
+  ],
+  "time": {
+   "released": 0
+  },
+  "cost": [],
+  "status": "active",
+  "enabled": true,
+  "limit": {
+   "context": 32768,
+   "output": 8192
+  }
+ },
+ {
+  "id": "qwen4:35b-a3b",
+  "modelID": "qwen4:35b-a3b",
+  "providerID": "ollama-local",
+  "name": "Qwen4 35B-A3B",
+  "package": "@opencode/ai/providers/openai-compatible",
+  "capabilities": {
+   "tools": true,
+   "input": [
+    "text",
+    "image"
+   ],
+   "output": [
+    "text"
+   ]
+  },
+  "variants": [
+   {
+    "id": "low",
+    "settings": {
+     "reasoningEffort": "low"
+    }
+   },
+   {
+    "id": "medium",
+    "settings": {
+     "reasoningEffort": "medium"
+    }
+   },
+   {
+    "id": "high",
+    "settings": {
+     "reasoningEffort": "high"
+    }
+   }
+  ],
+  "time": {
+   "released": 0
+  },
+  "cost": [],
+  "status": "active",
+  "enabled": true,
+  "limit": {
+   "context": 65536,
+   "output": 8192
+  }
+ }
+]

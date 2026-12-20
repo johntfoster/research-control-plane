@@ -1,0 +1,608 @@
+{
+  "version": 1,
+  "manuscript_root": "paper/main.tex",
+  "build_directory": "paper/build",
+  "harnesses": {
+    "claude": {
+      "skills_dir": ".claude/skills"
+    },
+    "codex": {
+      "skills_dir": ".agents/skills"
+    },
+    "copilot": {
+      "skills_dir": ".github/skills"
+    },
+    "opencode": {
+      "skills_dir": ".opencode/skills"
+    },
+    "codex-legacy": {
+      "skills_dir": ".codex/skills"
+    }
+  },
+  "routes": [
+    {
+      "any": [
+        "commit",
+        "checkpoint",
+        "record changes in git"
+      ],
+      "skills": [
+        "commit"
+      ],
+      "profiles": []
+    },
+    {
+      "all": [
+        "equation"
+      ],
+      "skills": [
+        "latex-equation-integrity-checker",
+        "latex-equation-resolver"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "citation",
+        "bibliography",
+        "source paper"
+      ],
+      "skills": [
+        "latex-citation-verifier",
+        "canonical-reference-finder"
+      ],
+      "profiles": [
+        "research"
+      ]
+    },
+    {
+      "any": [
+        "acceptance",
+        "review the paper",
+        "paper review",
+        "take it to acceptance"
+      ],
+      "skills": [
+        "manuscript-acceptance-cycle",
+        "verification-matrix-orchestrator",
+        "theory-code-traceability-auditor"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "validation",
+        "convergence",
+        "conservation check",
+        "patch test"
+      ],
+      "skills": [
+        "verification-matrix-orchestrator"
+      ],
+      "profiles": [
+        "python"
+      ]
+    },
+    {
+      "any": [
+        "scientific authority",
+        "superseded formulation",
+        "resolve authority",
+        "resume research"
+      ],
+      "skills": [
+        "scientific-authority-resolver"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "author correction",
+        "correction regression",
+        "preserve corrections"
+      ],
+      "skills": [
+        "author-correction-regression-guard"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "numerical troubleshooting",
+        "diagnose convergence",
+        "unexpected simulation",
+        "conservation discrepancy"
+      ],
+      "skills": [
+        "hypothesis-driven-numerical-troubleshooting"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "review convergence",
+        "review churn",
+        "recurring review",
+        "review cycle convergence"
+      ],
+      "skills": [
+        "review-cycle-convergence-controller"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "portfolio",
+        "chief of staff"
+      ],
+      "skills": [
+        "research-chief-of-staff",
+        "portfolio-status-publisher"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "engineering review",
+        "editorial review"
+      ],
+      "skills": [
+        "foster-engineering-reviewer"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "session ledger",
+        "session history"
+      ],
+      "skills": [
+        "session-ledger-builder"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "bootstrap paper",
+        "new paper repository"
+      ],
+      "skills": [
+        "paper-repository-bootstrapper"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "workflow pin",
+        "dependency update"
+      ],
+      "skills": [
+        "research-dependency-manager"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "companion site"
+      ],
+      "skills": [
+        "companion-site-builder"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "preprint site",
+        "paper website",
+        "html preprint",
+        "margin note",
+        "equation popup",
+        "site.json",
+        "live preview",
+        "html preview",
+        "preview question",
+        "ask_inbox",
+        "figure lightbox",
+        "enlarge figure"
+      ],
+      "skills": [
+        "preprint-companion-site"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "matplotlib",
+        "pgf figure",
+        "plot",
+        "figure font",
+        "figure fonts",
+        "make a figure",
+        "regenerate figure",
+        "texfig",
+        "chart"
+      ],
+      "skills": [
+        "matplotlib-pgf-figures"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "codespace",
+        "devcontainer"
+      ],
+      "skills": [
+        "codespace-reproducer"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "submission release"
+      ],
+      "skills": [
+        "submission-release-orchestrator"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "reviewer response"
+      ],
+      "skills": [
+        "review-response-manager"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "equation",
+        "notation",
+        "derivation",
+        "manuscript",
+        "latex"
+      ],
+      "skills": [
+        "latex-manuscript-request-router"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "build moose",
+        "run moose",
+        "moose application",
+        "moose test",
+        "kernel",
+        "material"
+      ],
+      "skills": [
+        "setup-moose-conda",
+        "moose-residual-traceability-planner"
+      ],
+      "profiles": [
+        "moose"
+      ]
+    },
+    {
+      "any": [
+        "manuscript acceptance",
+        "review and deliver",
+        "acceptance cycle",
+        "reviewer cycle",
+        "peer review cycle"
+      ],
+      "skills": [
+        "manuscript-acceptance-cycle"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "trace a quantity",
+        "artifact consistency",
+        "figure provenance"
+      ],
+      "skills": [
+        "artifact-consistency-coordinator"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "development narrative",
+        "commit narrative"
+      ],
+      "skills": [
+        "commit-process-synthesizer"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "cross-paper",
+        "paper dependencies"
+      ],
+      "skills": [
+        "cross-paper-consistency-auditor"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "equation change impact",
+        "propagate an equation change"
+      ],
+      "skills": [
+        "equation-change-impact-planner"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "foster prose",
+        "prose style",
+        "rewrite for clarity"
+      ],
+      "skills": [
+        "foster-technical-prose"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "research idea",
+        "incubate idea"
+      ],
+      "skills": [
+        "idea-incubator"
+      ],
+      "profiles": []
+    },
+    {
+      "any": [
+        "derivation audit",
+        "audit the derivation",
+        "derivation"
+      ],
+      "skills": [
+        "latex-derivation-auditor"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "display math",
+        "normalize equations"
+      ],
+      "skills": [
+        "latex-display-math-normalizer"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "notation change",
+        "rename symbol",
+        "propagate notation"
+      ],
+      "skills": [
+        "latex-notation-propagation-planner"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "ingest pdf",
+        "research pdf ingest",
+        "vector store"
+      ],
+      "skills": [
+        "latex-research-ingest"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "summary table",
+        "model summary table"
+      ],
+      "skills": [
+        "latex-summary-table-auditor"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "recompile",
+        "build the pdf",
+        "latex build"
+      ],
+      "skills": [
+        "latex-workshop-recompile"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "abstract and introduction",
+        "impact",
+        "contribution statement"
+      ],
+      "skills": [
+        "manuscript-impact-architect"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    },
+    {
+      "any": [
+        "narrative review",
+        "prose cleanup",
+        "manuscript narrative"
+      ],
+      "skills": [
+        "manuscript-narrative-review"
+      ],
+      "profiles": [
+        "manuscript"
+      ]
+    }
+  ],
+  "profiles": {
+    "manuscript": {
+      "description": "Manuscript interpretation, editing, equation resolution, notation, and narrative review.",
+      "triggers": [
+        "manuscript",
+        "latex",
+        "equation",
+        "notation",
+        "derivation",
+        "writing"
+      ],
+      "skills": [
+        "latex-*",
+        "manuscript-*",
+        "foster-*"
+      ],
+      "checks": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "manuscript"
+          ]
+        }
+      ],
+      "provision": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "manuscript"
+          ]
+        }
+      ]
+    },
+    "research": {
+      "description": "Research-PDF ingestion and citation verification.",
+      "triggers": [
+        "research pdf",
+        "source paper",
+        "citation",
+        "bibliography"
+      ],
+      "skills": [
+        "latex-research-ingest",
+        "latex-citation-verifier",
+        "canonical-reference-finder"
+      ],
+      "checks": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "research"
+          ]
+        }
+      ],
+      "provision": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "research"
+          ]
+        }
+      ]
+    },
+    "python": {
+      "description": "Numerical implementation, validation scripts, and reproducibility.",
+      "triggers": [
+        "python",
+        "validation",
+        "convergence",
+        "run tests",
+        "reproduce"
+      ],
+      "skills": [
+        "verification-matrix-orchestrator",
+        "theory-code-traceability-auditor",
+        "artifact-consistency-coordinator"
+      ],
+      "checks": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "python"
+          ]
+        }
+      ],
+      "provision": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "python"
+          ]
+        }
+      ]
+    },
+    "publication": {
+      "description": "Public-release preparation for the manuscript and reproducibility package.",
+      "triggers": [
+        "submission",
+        "release",
+        "publish"
+      ],
+      "skills": [
+        "submission-release-orchestrator",
+        "companion-site-builder",
+        "artifact-consistency-coordinator"
+      ],
+      "checks": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "publication"
+          ]
+        }
+      ],
+      "provision": [
+        {
+          "argv": [
+            "python3",
+            "tools/check_dependency_profile.py",
+            "publication"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -67,6 +67,7 @@ def parser() -> argparse.ArgumentParser:
     ra.add_argument("relative_path")
     ra.add_argument("--title")
     ra.add_argument("--build-profile")
+    ra.add_argument("--delivery-url", help="Operator-managed tailnet HTTPS URL")
     ra.add_argument("--link", action="append", default=[], help="relation=artifact_id")
     return p
 
@@ -97,7 +98,7 @@ def run(args: argparse.Namespace) -> Any:
             links = dict(item.split("=", 1) for item in args.link)
             return svc.register_artifact(args.task_id, {"kind": args.kind, "relative_path": args.relative_path,
                                                         "title": args.title, "build_profile": args.build_profile,
-                                                        "links": links})
+                                                        "links": links, "delivery_url": args.delivery_url})
     raise RcpError("INVALID_ARGUMENT", f"unknown command {args.cmd}")
 
 

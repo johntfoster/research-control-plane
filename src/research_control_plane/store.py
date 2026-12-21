@@ -102,6 +102,8 @@ MIGRATIONS: list[str] = [
         UNIQUE(task_id, relative_path, sha256)
     );
     """,
+    # 2: optional operator-managed delivery address
+    "ALTER TABLE artifacts ADD COLUMN delivery_url TEXT;",
 ]
 
 JSON_FIELDS = {"deliverables", "routed_skills", "attached_skills", "profiles", "backend_identity",
@@ -247,6 +249,10 @@ class Store:
                 "SELECT * FROM artifacts WHERE task_id IS ? AND relative_path = ? AND sha256 = ?",
                 (record.get("task_id"), record["relative_path"], record["sha256"])).fetchone()
             if existing:
+                if record.get("delivery_url") is not None:
+                    db.execute("UPDATE artifacts SET delivery_url = ? WHERE artifact_id = ?",
+                               (record["delivery_url"], existing["artifact_id"]))
+                    return self.get_artifact(existing["artifact_id"])
                 return _decode(existing)
             values = _encode(record)
             db.execute(f"INSERT INTO artifacts ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",

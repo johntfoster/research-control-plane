@@ -89,6 +89,10 @@
         "null"
       ]
     },
+    "delivery_url": {
+      "type": ["string", "null"],
+      "format": "uri"
+    },
     "links": {
       "type": "object",
       "additionalProperties": {

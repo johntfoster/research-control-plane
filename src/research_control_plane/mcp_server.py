@@ -105,10 +105,11 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
     @server.tool(description="Register a file/directory produced by a task (kind: pdf, preprint_site, "
                              "html_report, markdown_note, figure, data, log). links: {relation: artifact_id}.")
     def register_artifact(task_id: str, kind: str, relative_path: str, title: str | None = None,
-                          build_profile: str | None = None, links: dict[str, str] | None = None) -> CallToolResult:
+                          build_profile: str | None = None, links: dict[str, str] | None = None,
+                          delivery_url: str | None = None) -> CallToolResult:
         return _result(lambda: svc().register_artifact(task_id, {
             "kind": kind, "relative_path": relative_path, "title": title, "build_profile": build_profile,
-            "links": links or {}}))
+            "links": links or {}, "delivery_url": delivery_url}))
 
     @server.tool(description="Not implemented until P7.")
     def search_research(query: str, project_ids: list[str] | None = None) -> CallToolResult:

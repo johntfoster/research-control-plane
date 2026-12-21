@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .errors import RcpError
 from .policy import relative_inside
@@ -53,6 +54,20 @@ def build_record(*, base: Path, project_id: str, task_id: str | None, record: di
     kind = record.get("kind")
     if kind not in KINDS:
         raise RcpError("ARTIFACT_INVALID", "unknown artifact kind", kind=kind, known=sorted(KINDS))
+    url = record.get("delivery_url")
+    if url is not None:
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+            valid = (parsed.scheme == "https" and parsed.hostname
+                     and parsed.hostname.endswith(".ts.net") and parsed.username is None
+                     and not parsed.query and not parsed.fragment
+                     and (port is None or port > 0)
+                     and not any(c.isspace() or ord(c) < 32 or c == "\\" for c in url))
+        except (ValueError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            raise RcpError("ARTIFACT_INVALID", "delivery URL must be HTTPS on a tailnet DNS name without credentials, query or fragment")
     rel = str(record.get("relative_path", ""))
     path = relative_inside(base, rel)
     if not path.exists():
@@ -87,6 +102,7 @@ def build_record(*, base: Path, project_id: str, task_id: str | None, record: di
         "source_dirty": int(dirty),
         "build_profile": record.get("build_profile"),
         "links": {},
+        "delivery_url": url,
         "classification": classification,
         "review_state": "unreviewed",
         "created_at": time.time(),

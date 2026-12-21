@@ -114,3 +114,22 @@ roles/research-director.md    director operating notes (draft for P3)
 ```
 
 License: Apache-2.0.
+
+### Delivering paper artifacts privately
+
+Build the manuscript and companion site with the project's reviewed LaTeX and
+preprint workflows. Keep the preview on loopback. An operator can make a
+dedicated preview reachable with Tailscale **Serve**, never Funnel. Inspect
+`tailscale serve status --json` first (foreground routes may not appear in
+the text output), use an unused HTTPS port, and verify the route and Funnel
+status after the change. The live preview can submit Ask messages; only expose
+it to authorized tailnet peers. Serve only the published PDF file, not the
+manuscript directory or checkout. Do not put credentials in URLs.
+
+Register each output on the task (CLI `register-artifact --delivery-url` or
+MCP `register_artifact(delivery_url=...)`); link the site to the PDF with
+`pdf=<artifact-id>`. Task status names the artifacts; MCP `get_artifact`
+and `list_artifacts` return the optional URL alongside commit and SHA-256
+metadata. The hash describes the files at registration time, not future
+contents of a live preview. The URL is metadata only: RCP does not start
+builds, publish files, fetch URLs, or verify Serve/ACL/Funnel policy.

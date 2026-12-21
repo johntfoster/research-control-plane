@@ -30,7 +30,11 @@ def test_pdf_and_site_linked_with_hashes(svc, stub):
     assert site["is_directory"] == 1 and [f["path"] for f in site["files"]] == ["fig.svg", "index.html"]
     assert site["links"] == {"pdf": pdf["artifact_id"]}
     assert svc.get_artifact(pdf["artifact_id"])["links"] == {"html_preview": site["artifact_id"]}
-    again = svc.register_artifact(t["task_id"], {"kind": "pdf", "relative_path": "build/main.pdf"})
+    url = "https://research.example.ts.net:8443/paper.pdf"
+    again = svc.register_artifact(t["task_id"], {"kind": "pdf", "relative_path": "build/main.pdf",
+                                                 "delivery_url": url})
+    assert again["delivery_url"] == svc.get_artifact(pdf["artifact_id"])["delivery_url"] == url
+    assert svc.list_artifacts(task_id=t["task_id"])["artifacts"][1]["delivery_url"] == url
     assert again["artifact_id"] == pdf["artifact_id"]
     assert len(svc.list_artifacts(task_id=t["task_id"])["artifacts"]) == 2
 
@@ -83,3 +87,16 @@ def test_store_migrations_and_wal(tmp_path):
     s.close()
     s2 = Store(tmp_path / "db.sqlite")  # re-open is a no-op migration
     assert s2.schema_version == len(MIGRATIONS)
+
+
+@pytest.mark.parametrize("url", [
+    "http://research.example.ts.net/", "https://example.org/",
+    "https://token@research.example.ts.net/", "https://research.example.ts.net/?token=secret",
+    "https://research.example.ts.net:99999/", "https://research.example.ts.net.evil.org/",
+])
+def test_reject_invalid_delivery_url(svc, stub, url):
+    task = start(svc)
+    with pytest.raises(RcpError, match="delivery URL"):
+        svc.register_artifact(task["task_id"], {
+            "kind": "markdown_note", "relative_path": "AGENTS.md", "delivery_url": url,
+        })

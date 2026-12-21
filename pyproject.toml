@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 rcp = "research_control_plane.cli:main"
 rcp-mcp = "research_control_plane.mcp_server:main"
+rcp-env-store = "research_control_plane.env_store:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -133,3 +133,16 @@ and `list_artifacts` return the optional URL alongside commit and SHA-256
 metadata. The hash describes the files at registration time, not future
 contents of a live preview. The URL is metadata only: RCP does not start
 builds, publish files, fetch URLs, or verify Serve/ACL/Funnel policy.
+### Optional environment store
+
+With a compatible project setup script, set `RESEARCH_ENV_STORE` to
+`$HOME/.local/share/research-envs` on the build host. Submit cache misses
+through Slurm. Leave the variable unset on Codespaces and for independent
+builds. The project declares the inputs; the store does not run commands
+from declarations. A cache entry is usable only after its builder finishes
+successfully. An interrupted prefix is left in place for manual inspection.
+
+Run `uv run rcp-env-store` to inventory entries and current worktree links.
+Comparison candidates share a stack type, architecture, and compiler;
+their changed declaration sections are a starting point, not proof of
+interchangeability. An unreferenced entry is not authorization to delete it.

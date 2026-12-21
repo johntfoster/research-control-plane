@@ -16,6 +16,15 @@
     "next_milestone"
   ],
   "properties": {
+    "compute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scratch_root": {"type": "string", "pattern": "^/[^\\r\\n\\u0000]*$"},
+        "local_partition": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "x86_partition": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"}
+      }
+    },
     "schema_version": {
       "type": "integer",
       "const": 1
@@ -124,6 +133,65 @@
     },
     "reproduction": {
       "type": "object"
+    },
+    "devcontainer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who owns .devcontainer. managed: false keeps the repository's own container; tools/install_devcontainer.py then manages only .github/workflows/environment.yml, which builds that container.",
+      "properties": {
+        "managed": {"type": "boolean", "default": true},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "if": {"properties": {"managed": {"const": false}}, "required": ["managed"]},
+      "then": {"required": ["reason"]}
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-project allowances for the shared content layout (LAYOUT.md); checked by tools/check_layout.py.",
+      "properties": {
+        "code": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]+$"
+          },
+          "description": "Top-level package directories used instead of, or beside, src/."
+        },
+        "allow": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Extra top-level entries, each mapped to its purpose."
+        },
+        "validation_allow": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Path or glob patterns under validation/ kept without a citation, each mapped to the reason."
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Live-preview review settings: baseline is the Git ref (commit or tag) whose version the preview's Marked view compares against (latexdiff). Local preview only: the public site build never reads it.",
+      "properties": {
+        "baseline": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/@^~-]*$"
+        },
+        "annotations": {
+          "type": "string",
+          "pattern": "^\\.agent-runtime/[^.][^\\s]*$",
+          "description": "Private sidecar (preview-review-annotations/1 JSON) explaining the marked changes; must be under .agent-runtime/ so it is never committed or published."
+        }
+      }
     }
   },
   "additionalProperties": false

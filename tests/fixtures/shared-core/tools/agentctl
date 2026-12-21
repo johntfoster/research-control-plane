@@ -326,18 +326,46 @@ def cmd_route(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
-def harness_target(root: Path, manifest: dict[str, Any], harness: str, requested: str | None) -> Path:
+SUPPORTED_HARNESS = "opencode"
+DROPPED_HARNESSES = {"claude", "codex", "copilot", "codex-legacy", "gemini"}
+
+
+def harness_target(root: Path, manifest: dict[str, Any], harness: str, requested: str | None) -> Path | None:
+    """Copy target for `activate`, or None when OpenCode already loads the catalogs in place."""
+    if harness in DROPPED_HARNESSES:
+        raise AgentctlError(f"harness {harness!r} is no longer supported (OpenCode only since 0.12.0)")
+    if harness != SUPPORTED_HARNESS:
+        raise AgentctlError(f"unknown harness {harness!r}; only {SUPPORTED_HARNESS!r} is supported")
     if requested:
         return root / relative_path(requested, "skill target")
-    harnesses = manifest.get("harnesses", {})
-    if not isinstance(harnesses, dict) or harness not in harnesses:
-        raise AgentctlError(
-            f"unknown harness {harness!r}; declare it in the manifest or pass --target"
-        )
-    entry = harnesses[harness]
-    if not isinstance(entry, dict) or not isinstance(entry.get("skills_dir"), str):
-        raise AgentctlError(f"harness {harness!r} needs a skills_dir")
-    return root / relative_path(entry["skills_dir"], f"harness {harness!r} skills_dir")
+    return None
+
+
+def opencode_failures(root: Path, available: list[dict[str, str]]) -> list[str]:
+    """opencode.json lists the shared and local catalogs; nothing OpenCode auto-loads shadows them."""
+    sys.path.insert(0, str(CORE_ROOT / "tools"))
+    import sync_agent_workflows as sync  # noqa: PLC0415
+
+    failures: list[str] = []
+    config = root / sync.CONFIG
+    try:
+        listed = json.loads(config.read_text(encoding="utf-8")).get("skills", [])
+    except (OSError, ValueError, AttributeError):
+        listed = []
+    missing = [p for p in sync.SKILL_PATHS if p not in listed]
+    if missing:
+        failures.append(f"opencode: {sync.CONFIG} does not list {', '.join(missing)}; run sync_agent_workflows.py")
+    names = {item["name"] for item in available}
+    for rel in sync.AUTOLOADED:
+        base = root / rel
+        if not base.is_dir():
+            continue
+        for skill_file in sorted(base.glob("*/SKILL.md")):
+            name = sync.skill_name(skill_file)
+            if name in names:
+                failures.append(f"opencode: {skill_file.parent.relative_to(root).as_posix()} duplicates "
+                                f"skill {name!r} (OpenCode loads {rel}); run sync_agent_workflows.py --prune-legacy")
+    return failures
 
 
 def install_skills(root: Path, target: Path, selected: list[dict[str, str]], dry_run: bool) -> list[str]:
@@ -403,6 +431,8 @@ def named_selection(
 
 
 def cmd_activate(args: argparse.Namespace, root: Path) -> int:
+    if args.query is None and args.harness not in DROPPED_HARNESSES | {SUPPORTED_HARNESS}:
+        args.query, args.harness = args.harness, SUPPORTED_HARNESS   # `activate "<task>"`
     _, manifest = load_manifest(root, args.manifest)
     available = skills(root)
     if args.skill or args.profile:
@@ -412,15 +442,11 @@ def cmd_activate(args: argparse.Namespace, root: Path) -> int:
     else:
         raise AgentctlError("provide a query, or at least one --skill or --profile")
     target = harness_target(root, manifest, args.harness, args.target)
-    if (
-        not args.target
-        and target.parent.exists()
-        and os.statvfs(target.parent).f_flag & getattr(os, "ST_RDONLY", 1)
-    ):
-        target = root / ".agent-runtime" / "harnesses" / args.harness / "skills"
-        if not args.json:
-            print(f"read-only harness directory; using {target.relative_to(root)}")
-    installed = install_skills(root, target, selected, args.dry_run)
+    if target is None:
+        # OpenCode loads .agent/shared/skills and agent_local/skills through opencode.json.
+        installed = [item["name"] for item in selected]
+    else:
+        installed = install_skills(root, target, selected, args.dry_run)
     statuses: dict[str, str] = {}
     if args.provision:
         for name in profile_names:
@@ -428,7 +454,7 @@ def cmd_activate(args: argparse.Namespace, root: Path) -> int:
             statuses[name] = provision_profile(root, name, profile, args.dry_run)
     result = {
         "harness": args.harness,
-        "target": target.relative_to(root).as_posix(),
+        "target": target.relative_to(root).as_posix() if target else "opencode.json (loaded in place)",
         "skills": installed,
         "profiles": profile_names,
         "provisioning": statuses,
@@ -436,7 +462,7 @@ def cmd_activate(args: argparse.Namespace, root: Path) -> int:
     if args.json:
         output(result, True)
     elif not args.dry_run:
-        print("installed skills: " + (", ".join(installed) or "none"))
+        print(("installed skills: " if target else "skills for this task: ") + (", ".join(installed) or "none"))
         print(f"target: {result['target']}")
         for name, status in statuses.items():
             print(f"{name}: {status}")
@@ -476,6 +502,7 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
             continue
         profile = validate_profile(name, raw_profile)
         failures.extend(check_profile(root, name, profile))
+    failures.extend(opencode_failures(root, skills(root)))
     configured = run_git(["config", "--local", "--get", "core.hooksPath"], root, check=False)
     hooks_value = configured.stdout.strip()
     if (root / HOOKS_DIR).is_dir() and hooks_value != HOOKS_DIR.as_posix():
@@ -496,6 +523,14 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
     return 1 if failures else 0
 
 
+def cmd_layout(args: argparse.Namespace, root: Path) -> int:
+    sys.path.insert(0, str(CORE_ROOT / "tools"))
+    import check_layout
+
+    argv = (["--check"] if args.check else []) + (["--json"] if args.json else [])
+    return check_layout.main(argv)
+
+
 def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--manifest", default=DEFAULT_MANIFEST.as_posix())
@@ -511,12 +546,12 @@ def parser() -> argparse.ArgumentParser:
     route_parser.add_argument("--json", action="store_true")
     route_parser.add_argument("--dry-run", action="store_true")
     route_parser.add_argument("--provision", action="store_true", help="provision matched dependency profiles")
-    activate_parser = commands.add_parser("activate", parents=[common], help="install only the skills and dependencies selected for a harness query")
-    activate_parser.add_argument("harness")
+    activate_parser = commands.add_parser("activate", parents=[common], help="select the skills and dependencies for a task (OpenCode loads them in place)")
+    activate_parser.add_argument("harness", nargs="?", default=SUPPORTED_HARNESS, help="opencode (the only supported harness)")
     activate_parser.add_argument("query", nargs="?", help="task query routed to the smallest relevant skill set")
     activate_parser.add_argument("--skill", action="append", help="install one exact skill name; repeatable")
     activate_parser.add_argument("--profile", action="append", help="install every skill matching a declared profile; repeatable")
-    activate_parser.add_argument("--target", help="override the harness skill directory with a repository-relative path")
+    activate_parser.add_argument("--target", help="also copy the selected skills to this repository-relative directory")
     activate_parser.add_argument("--json", action="store_true")
     activate_parser.add_argument("--dry-run", action="store_true")
     activate_parser.add_argument("--provision", action="store_true", help="provision matched dependencies after installing skills")
@@ -529,6 +564,9 @@ def parser() -> argparse.ArgumentParser:
     check_parser = commands.add_parser("check", parents=[common], help="check configuration and profile dependencies")
     check_parser.add_argument("--json", action="store_true")
     check_parser.add_argument("--profile", help="also check one declared dependency profile")
+    layout_parser = commands.add_parser("layout", help="check the repository against the shared content layout (LAYOUT.md)")
+    layout_parser.add_argument("--check", action="store_true", help="exit 1 when anything is reported")
+    layout_parser.add_argument("--json", action="store_true")
     return main
 
 
@@ -547,6 +585,7 @@ def main() -> int:
             "provision": cmd_provision,
             "hooks": cmd_hooks,
             "check": cmd_check,
+            "layout": cmd_layout,
         }
         return handlers[args.command](args, root)
     except (AgentctlError, OSError) as exc:

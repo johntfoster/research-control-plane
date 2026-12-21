@@ -1,23 +1,14 @@
 {
   "version": 1,
   "harnesses": {
-    "claude": {
-      "skills_dir": ".claude/skills"
-    },
-    "codex": {
-      "skills_dir": ".agents/skills"
-    },
-    "copilot": {
-      "skills_dir": ".github/skills"
-    },
-    "opencode": {
-      "skills_dir": ".opencode/skills"
-    },
-    "codex-legacy": {
-      "skills_dir": ".codex/skills"
-    }
+    "opencode": {}
   },
   "routes": [
+    {
+      "any": ["slurm", "sbatch", "srun", "intensive compute", "parameter sweep"],
+      "skills": ["slurm-compute"],
+      "profiles": []
+    },
     {
       "any": [
         "scientific authority",
@@ -139,7 +130,7 @@
         "stop the preview",
         "preview server",
         "ask router",
-        "preview extension",
+        "ask opencode",
         "preprint preview"
       ],
       "skills": [

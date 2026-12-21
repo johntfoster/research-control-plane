@@ -1,0 +1,53 @@
+# Observed aarch64 base-stack recipe; not yet validated by a from-scratch build.
+# Existing installations have external runtime dependencies and are not relocatable.
+schema: 1
+platform: linux-aarch64
+moose:
+  source_commit: abafb58b67a6037c6723ffeb19647c84484466da
+  method: opt
+toolchain:
+  compiler: conda-forge GCC 16.2.0-8
+  mpi: openmpi-5.0.8-hd47b191_111
+  blas: libopenblas-0.3.34-pthreads_h4148b7d_2
+  hdf5: hdf5-1.14.6-mpi_openmpi_h3dbcf84_6
+  eigen: eigen-3.4.0-h7ac5ae9_2
+  external_inputs: [WASP, libtirpc, ARM128_HPP]
+petsc:
+  version: 3.24.4
+  configure:
+    - --with-cc=mpicc
+    - --with-cxx=mpicxx
+    - --with-fc=mpifort
+    - --with-64-bit-indices
+    - --with-cxx-dialect=C++17
+    - --with-debugging=no
+    - --with-fortran-bindings=0
+    - --with-mpi=1
+    - --with-openmp=1
+    - --with-strict-petscerrorcode=1
+    - --with-shared-libraries=1
+    - --with-sowing=0
+    - --with-blaslapack-lib=${CONDA_PREFIX}/lib/libopenblas.so
+    - --with-hdf5-dir=${CONDA_PREFIX}
+    - --download-metis
+    - --download-parmetis
+    - --download-ptscotch
+  download_sha256:
+    hypre-v3.0.0.tar.gz: d9dbfa34ebd07af1641f04b06338c7808b1f378e2d7d5d547514db9f11dffc26
+    MUMPS_5.8.1.tar.gz: e91b6dcd93597a34c0d433b862cf303835e1ea05f12af073b06c32f652f3edd8
+    scalapack-6f56981.tar.gz: 52d504e934b69d5b64e45ce23fc11b91a639d7db5645971cff59f9bdcecd53e8
+    superlu_dist-v9.2.1.tar.gz: c80a1c2edaaa451ee9a54e005e5f3f56dc55cabe2b0a8d7acf5a1447a648157a
+libmesh:
+  source_commit: 6232e98388e305fdf30f2a4905f83c4f71c577c6
+  configure_via: scripts/configure_libmesh.sh
+  configure:
+    - --disable-examples
+    - --disable-netgen
+    - --disable-slepc
+    - --with-xdr-include=${XDR_PREFIX}/include/tirpc
+    - --with-xdr-libdir=${XDR_PREFIX}/lib
+    - --with-xdr-libname=tirpc
+    - --with-eigen-include=${CONDA_PREFIX}/include/eigen3
+    - --with-hdf5=${CONDA_PREFIX}
+    - --with-metis=PETSc
+    - --with-parmetis=PETSc

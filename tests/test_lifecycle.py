@@ -198,9 +198,16 @@ def test_retire_worktree_archives_ignored_files_and_keeps_branch(svc, stub, rese
     (tmp_path / "excludes").write_text(".agent-runtime/\n")
     (old / ".agent-runtime").mkdir()
     (old / ".agent-runtime/review.md").write_text("private review")
+    (old / "build/sealed").mkdir(parents=True)
+    (old / "build/sealed/evidence.csv").write_text("x")
+    (old / "build/scratch.o").write_text("cache")
+    (tmp_path / "excludes").write_text(".agent-runtime/\nbuild/\n")
+    (old / "build/sealed").chmod(0o555)
     out = svc.retire_worktree(str(old), reason="test")
     assert out["action"] == "removed folder" and out["branch_kept"] and not old.exists()
     assert (Path(out["archive"]) / "ignored/.agent-runtime/review.md").read_text() == "private review"
+    assert (Path(out["archive"]) / "ignored/build/sealed/evidence.csv").read_text() == "x"  # sealed kept
+    assert not (Path(out["archive"]) / "ignored/build/scratch.o").exists()
     assert git(repo, "branch", "--list", "old-work").strip() == "old-work"
     dirty = tmp_path / "elsewhere/dirty"
     git(repo, "worktree", "add", "-q", "-b", "dirty-work", str(dirty))

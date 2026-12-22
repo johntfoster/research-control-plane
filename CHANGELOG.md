@@ -9,6 +9,8 @@
 - `retire_worktree` / `rcp retire`: remove a clean older worktree, archiving ignored files and
   keeping the branch; prunes records of folders already gone.
 - `worktree_report` lists ignored files each worktree would need archived.
+- Read-only (sealed) folders are always archived, even inside build trees, and are made
+  writable before removal: Git otherwise deletes part of a worktree and then stops.
 
 ## 0.3.0 — 2026-12-22
 

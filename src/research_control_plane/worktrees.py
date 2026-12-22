@@ -163,6 +163,13 @@ def preserve(path: Path, dest: Path, uncommitted: bool = True) -> dict[str, Any]
     ignored = [r for r in _git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
                                "-z").stdout.split("\0")
                if r and not (set(Path(r.rstrip("/")).parts) & DISPOSABLE_PARTS) and not r.endswith(".pyc")]
+    # Read-only folders are deliberately sealed (review snapshots, evidence): always keep them,
+    # even inside a build tree.
+    covered = [Path(r.rstrip("/")) for r in ignored]
+    for rel in readonly_dirs(path):
+        if not any(rel == c or rel.is_relative_to(c) for c in covered):
+            ignored.append(str(rel) + "/")
+            covered.append(rel)
     _copy_rel(path, ignored, dest / "ignored")
     out["ignored"] = ignored
     out["bytes"] = dir_size(dest) if dest.exists() else 0
@@ -186,10 +193,20 @@ def restore(path: Path, archive: Path) -> dict[str, Any]:
     return restored
 
 
+def readonly_dirs(path: Path) -> list[Path]:
+    """Top-most directories under ``path`` that the owner cannot write (sealed snapshots)."""
+    out = subprocess.run(["find", ".", "-path", "./.git", "-prune", "-o", "-type", "d", "!", "-writable",
+                          "-print", "-prune"], cwd=path, capture_output=True, text=True, check=False).stdout
+    return [Path(line[2:]) for line in out.splitlines() if line.startswith("./")]
+
+
 def remove_worktree(project_dir: Path, path: Path) -> None:
-    """Remove a task worktree folder. Callers check it is clean first; ``--force`` is needed
-    only because Git refuses to remove worktrees that contain submodules."""
+    """Remove a task worktree folder. Callers preserve what it holds first. Read-only folders
+    are made writable beforehand: otherwise Git deletes part of the tree, then stops. ``--force``
+    is needed only because Git refuses to remove worktrees that contain submodules."""
     if path.exists():
+        for rel in readonly_dirs(path):
+            subprocess.run(["chmod", "-R", "u+w", str(path / rel)], check=False)
         proc = _git(project_dir, "worktree", "remove", "--force", str(path))
         if proc.returncode:
             raise RcpError("WORKTREE_ERROR", "git worktree remove failed", stderr=proc.stderr.strip()[-300:])

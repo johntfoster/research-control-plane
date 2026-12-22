@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "list_projects", "get_project", "get_project_status", "start_project_task", "get_task_status",
     "get_task_output", "sync_backend_projects",
     "list_tasks", "send_task_message", "cancel_task", "list_artifacts", "get_artifact", "register_artifact",
-    "close_task", "sweep_worktrees", "worktree_report", "list_project_sessions", "read_session", "adopt_session",
+    "close_task", "sweep_worktrees", "worktree_report", "retire_worktree", "list_project_sessions", "read_session", "adopt_session",
 }
 
 

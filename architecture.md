@@ -165,12 +165,19 @@ could report `succeeded` with edits left uncommitted.
 - Done means: the turn finished, declared deliverables exist, and the worktree has nothing
   uncommitted. Uncommitted work holds the task at `waiting_for_review` with the file list.
   A task with no declared deliverables can now succeed (it used to wait for review forever).
-- `close_task` commits any uncommitted work on `rcp/<task-id>` (hooks skipped: a save point,
-  not a reviewed commit; untracked files over 5 MB are left and block the close), removes the
-  folder, and deletes the branch only when another non-`rcp/` branch contains it, when it
-  has no commits of its own, or when the caller passes `discard`. So closing never loses work;
-  at worst a branch waits to be merged or deleted.
-- A follow-up to a closed task re-creates its worktree from the kept branch.
+- `close_task` archives, under `<state_dir>/archive/<project>/<task-id>/`, everything that
+  removing the folder would lose: tracked edits as `uncommitted.patch` (`git diff --binary`),
+  untracked files (over 5 MB blocks the close), and ignored files except caches and build
+  trees. "Clean" in Git's sense is not enough: these repositories keep private review
+  packages and notes in ignored `.agent-runtime/` folders. It never commits for the task
+  (0.3.0 did, with hooks skipped; that bypassed manuscript-freeze and AI-disclosure hooks and
+  was replaced in 0.3.1). It removes the folder and deletes the branch only when nothing was
+  archived and another non-`rcp/` branch contains it or it has no commits, or on `discard`.
+- A follow-up to a closed task re-creates its worktree from the kept branch and restores
+  the archive (patch, untracked, ignored).
+- `retire_worktree` does the same for clean worktrees the control plane did not create:
+  ignored files go to `archive/legacy/<repo>/<folder>/`, the branch is kept; uncommitted
+  work or a detached commit on no branch is refused.
 - `sweep` closes tasks that finished more than `worktrees.retention_days` ago and lists tasks
   waiting for review that long; dry run by default. `worktrees.auto_sweep` runs it on every
   reconcile (off by default). Folders under the worktree root with no open task are reported.

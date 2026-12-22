@@ -12,7 +12,8 @@ coordinates.
 - **Tasks**: project + objective + role + model + deliverables + idempotency key. `reader`
   tasks run at the project root with edits denied. `writer` tasks get their own Git worktree
   on branch `rcp/<task-id>` and can never touch the primary checkout. Finished worktrees are
-  closed without losing work (uncommitted edits are committed on the branch first).
+  closed without losing work (uncommitted and ignored files are archived privately first;
+  nothing is committed on the task's behalf).
 - **Your own sessions**: sessions you start yourself in a project are visible to the
   director, and it can continue one with `adopt_session`. That works on a fork, so your
   session is never changed.
@@ -64,9 +65,10 @@ uv run rcp task <task-id>               # reconciled state, approvals, turns, mo
 uv run rcp send <task-id> "<message>" --key <key> [--mode steer|queue]
 uv run rcp cancel <task-id>             # cancelled only after the server confirms
 uv run rcp reconcile                    # re-check every open task (run after restarts)
-uv run rcp close <task-id> [--discard]  # close a finished task's worktree (saves work first)
+uv run rcp close <task-id> [--discard]  # close a finished task's worktree (archives work first)
 uv run rcp sweep [--apply] [--days N]   # close worktrees of tasks finished > N days ago
 uv run rcp worktrees                    # every worktree under the roots, with a suggestion
+uv run rcp retire <path>                # remove a clean older worktree (archives ignored files)
 uv run rcp sessions <project>           # sessions in a project, whoever started them
 uv run rcp session <session-id>         # readable transcript of one session
 uv run rcp adopt <session-id> "<objective>" --role reader|writer --key <key>
@@ -90,17 +92,22 @@ the reason.
 
 ## Worktrees: closing without losing work
 
-- `close` commits anything uncommitted on `rcp/<task-id>`, removes the folder, and deletes
-  the branch only if another branch already contains it (merged) or it has no commits.
-  Otherwise the branch is kept for you to merge or delete. `--discard` drops both; use it
-  only on purpose. Untracked files over 5 MB block the close and are listed.
-- A follow-up message to a closed task re-creates its worktree from the kept branch.
+- `close` first archives what removing the folder would lose, under
+  `<state_dir>/archive/<project>/<task-id>/`: uncommitted edits as `uncommitted.patch`,
+  untracked files, and ignored files that are not caches or build trees (for example private
+  `.agent-runtime` notes and review packages). It commits nothing, so repository hooks and
+  manuscript freezes are never bypassed. Then it removes the folder and deletes the branch
+  only if nothing was archived and the branch is merged or has no commits. `--discard` drops
+  everything; use it only on purpose. Untracked files over 5 MB block the close.
+- A follow-up message to a closed task re-creates its worktree from the kept branch and
+  restores the archive.
 - `sweep` does this for tasks that finished more than `worktrees.retention_days` ago (dry
   run unless `--apply`) and lists tasks that have waited for review that long. Set
   `worktrees.auto_sweep: true` to run it on every reconcile.
 - `worktrees` lists every worktree of every repository under the roots, including older
   ones the control plane did not create, and suggests what to do with each. It changes
-  nothing.
+  nothing. `retire <path>` removes one of those older worktrees if it is clean, archiving its
+  ignored files under `archive/legacy/` and keeping its branch.
 
 ## Continuing a session you started
 

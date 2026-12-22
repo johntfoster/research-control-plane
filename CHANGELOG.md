@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 — 2026-12-22
+
+- `close_task` no longer commits leftover work (0.3.0 committed with hooks skipped, which
+  bypassed manuscript-freeze and AI-disclosure hooks). It archives uncommitted edits as a
+  patch, untracked files and ignored non-cache files (such as private `.agent-runtime`
+  packages) under the state dir before removing a folder; re-opening restores them.
+- `retire_worktree` / `rcp retire`: remove a clean older worktree, archiving ignored files and
+  keeping the branch; prunes records of folders already gone.
+- `worktree_report` lists ignored files each worktree would need archived.
+
 ## 0.3.0 — 2026-12-22
 
 - Worktree lifecycle (ADR-016): uncommitted work blocks `succeeded`; `close_task` saves

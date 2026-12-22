@@ -27,7 +27,8 @@ INSTRUCTIONS = (
     "waiting_for_approval states as they are. Roles: reader (read-only) or writer (own worktree). "
     "Sessions John starts himself are visible via list_project_sessions/read_session and can be "
     "continued with adopt_session, which works on a fork and never changes the original. "
-    "Close finished write tasks with close_task; it saves uncommitted work as a commit first."
+    "Close finished write tasks with close_task; it archives uncommitted and ignored work first and "
+    "never commits on the task's behalf."
 )
 
 
@@ -97,10 +98,11 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
     def cancel_task(task_id: str, reason: str | None = None) -> CallToolResult:
         return _result(lambda: svc().cancel_task(task_id, reason))
 
-    @server.tool(description="Close a finished task's worktree: commits any uncommitted work on its branch, "
-                             "removes the folder, deletes the branch only if already merged (or empty). "
-                             "discard=true drops uncommitted work and an unmerged branch: only when John "
-                             "explicitly asked. A later send_task_message re-opens a kept branch.")
+    @server.tool(description="Close a finished task's worktree: saves uncommitted edits (as a patch), untracked "
+                             "files and ignored non-cache files (e.g. .agent-runtime) to a private archive, "
+                             "commits nothing, removes the folder, deletes the branch only if nothing was saved "
+                             "and it is merged or empty. discard=true drops everything: only when John "
+                             "explicitly asked. A later send_task_message re-opens it and restores the archive.")
     def close_task(task_id: str, discard: bool = False, reason: str | None = None) -> CallToolResult:
         return _result(lambda: svc().close_task(task_id, discard, reason))
 
@@ -114,6 +116,12 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
                              "(control-plane and older), with uncommitted/merged state and a suggestion.")
     def worktree_report() -> CallToolResult:
         return _result(lambda: svc().worktree_report())
+
+    @server.tool(description="Remove a clean worktree that is not an open task's (e.g. older ones), losing "
+                             "nothing: ignored non-cache files are archived first, the branch is kept. Refuses "
+                             "uncommitted work and detached commits on no branch. Folder-gone records are pruned.")
+    def retire_worktree(path: str, reason: str | None = None) -> CallToolResult:
+        return _result(lambda: svc().retire_worktree(path, reason))
 
     @server.tool(description="OpenCode sessions in a project from any origin (human, rcp, fork), newest first.")
     def list_project_sessions(project_id: str, limit: int = 30, include_rcp: bool = True) -> CallToolResult:

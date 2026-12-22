@@ -33,11 +33,13 @@ checkout with his uncommitted edits; untracked files are not carried and the tas
 ## Closing worktrees
 
 - After John (or you, on his instruction) has merged or reviewed a writer task, call
-  `close_task`. It commits leftover work on the branch, removes the folder and deletes the
-  branch only if merged. `discard=true` only when John explicitly asks to throw work away.
+  `close_task`. It archives leftover, untracked and ignored (e.g. `.agent-runtime`) files
+  privately, commits nothing, removes the folder and deletes the branch only if merged and
+  nothing was archived. `discard=true` only when John explicitly asks to throw work away.
 - Run `sweep_worktrees` (dry run) in daily status and report `needs_attention` and
   `untracked_folders`. Use `dry_run=false` only for what it would close anyway.
-- `worktree_report` lists every worktree, including older ones; report, don't delete.
+- `worktree_report` lists every worktree, including older ones. `retire_worktree` removes a
+  clean older one (archives ignored files, keeps the branch) only on John's instruction.
 
 ## Reporting
 

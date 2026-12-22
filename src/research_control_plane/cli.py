@@ -64,6 +64,9 @@ def parser() -> argparse.ArgumentParser:
     sw.add_argument("--apply", action="store_true", help="actually close (default: dry run)")
     sw.add_argument("--days", type=float)
     sub.add_parser("worktrees", help="read-only report of every worktree under the roots")
+    rt = sub.add_parser("retire", help="remove a clean non-task worktree (archives ignored files, keeps branch)")
+    rt.add_argument("path")
+    rt.add_argument("--reason")
     ss = sub.add_parser("sessions", help="OpenCode sessions for a project (any origin)")
     ss.add_argument("project_id")
     ss.add_argument("--limit", type=int, default=30)
@@ -119,6 +122,7 @@ def run(args: argparse.Namespace) -> Any:
         case "close": return svc.close_task(args.task_id, args.discard, args.reason)
         case "sweep": return svc.sweep(dry_run=not args.apply, older_than_days=args.days)
         case "worktrees": return svc.worktree_report()
+        case "retire": return svc.retire_worktree(args.path, args.reason)
         case "sessions": return svc.list_project_sessions(args.project_id, args.limit, include_rcp=not args.no_rcp)
         case "session": return svc.read_session(args.session_id, args.limit, args.max_chars)
         case "adopt":

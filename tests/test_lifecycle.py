@@ -51,19 +51,32 @@ def test_clean_committed_write_task_succeeds(svc, stub):
 
 
 # close ----------------------------------------------------------------------------------------------
-def test_close_saves_uncommitted_work_then_removes_folder_and_keeps_branch(svc, stub, research_root):
+def test_close_archives_uncommitted_and_ignored_work_without_committing(svc, stub, research_root):
     t = writer(svc)
     wt = Path(t["worktree"])
+    (wt / ".gitignore").write_text(".agent-runtime/\nbuild/\n")
+    git(wt, "add", ".gitignore")
+    git(wt, "commit", "-q", "-m", "ignore")
     (wt / "notes.md").write_text("unsaved idea")
     (wt / "paper/main.tex").write_text("changed\n")
+    (wt / ".agent-runtime/private").mkdir(parents=True)
+    (wt / ".agent-runtime/private/response.pdf").write_text("private")
+    (wt / "build").mkdir()
+    (wt / "build/main.aux").write_text("cache")
+    repo = research_root / "alpha"
+    tip = git(repo, "rev-parse", t["branch"])
     out = svc.close_task(t["task_id"], reason="done")
     c = out["close"]
     assert c["status"] == "closed" and c["worktree_removed"] and c["branch_kept"] and not c["branch_deleted"]
-    assert c["snapshot_commit"] and c["unmerged_commits"] == 1
+    assert git(repo, "rev-parse", t["branch"]) == tip  # nothing committed on the task's behalf
+    assert c["saved_uncommitted"] == ["paper/main.tex"] and c["saved_untracked"] == ["notes.md"]
+    assert c["saved_ignored"] == [".agent-runtime/"]
+    archive = Path(c["archive"])
+    assert "changed" in (archive / "uncommitted.patch").read_text()
+    assert (archive / "untracked/notes.md").read_text() == "unsaved idea"
+    assert (archive / "ignored/.agent-runtime/private/response.pdf").read_text() == "private"
+    assert not (archive / "ignored/build").exists()  # caches are not archived
     assert not wt.exists() and out["closed"] is True
-    repo = research_root / "alpha"
-    assert git(repo, "show", f"{t['branch']}:notes.md") == "unsaved idea"
-    assert "save uncommitted work" in git(repo, "log", "-1", "--format=%s", t["branch"])
     assert git(repo, "status", "--porcelain") == "" and git(repo, "branch", "--show-current") == "main"
     again = svc.close_task(t["task_id"])  # idempotent
     assert again["close"] == c
@@ -87,7 +100,7 @@ def test_close_discard_drops_work_and_branch(svc, stub, research_root):
     t = writer(svc)
     (Path(t["worktree"]) / "junk.md").write_text("junk")
     c = svc.close_task(t["task_id"], discard=True)["close"]
-    assert c["snapshot_commit"] is None and c["branch_deleted"] and c["discarded"]
+    assert c["archive"] is None and c["branch_deleted"] and c["discarded"]
     assert git(research_root / "alpha", "branch", "--list", t["branch"]) == ""
 
 
@@ -109,10 +122,12 @@ def test_close_refuses_active_task_and_leaves_large_untracked_files(svc, stub):
 def test_follow_up_reopens_a_closed_task_from_its_branch(svc, stub):
     t = writer(svc)
     (Path(t["worktree"]) / "notes.md").write_text("keep me")
+    (Path(t["worktree"]) / "paper/main.tex").write_text("edited\n")
     svc.close_task(t["task_id"])
     r = svc.send_task_message(t["task_id"], "one more thing", "f1")
     assert r["session_id"] == t["session_id"]
     assert (Path(t["worktree"]) / "notes.md").read_text() == "keep me"
+    assert (Path(t["worktree"]) / "paper/main.tex").read_text() == "edited\n"  # patch re-applied
     assert svc.get_task_status(t["task_id"], refresh=False)["closed"] is False
 
 
@@ -145,7 +160,7 @@ def test_sweep_closes_old_finished_tasks_and_lists_waiting_ones(svc, stub, tmp_p
     assert Path(done["worktree"]).exists()
     applied = svc.sweep(dry_run=False)
     assert [r["task_id"] for r in applied["closed"]] == [done["task_id"]]
-    assert applied["closed"][0]["close"]["snapshot_commit"] and applied["closed"][0]["close"]["branch_kept"]
+    assert applied["closed"][0]["close"]["saved_untracked"] == ["a.md"] and applied["closed"][0]["close"]["branch_kept"]
     assert [r["task_id"] for r in applied["needs_attention"]] == [waiting["task_id"]]
     assert applied["untracked_folders"] == [str(stray)]
     assert not Path(done["worktree"]).exists() and Path(waiting["worktree"]).exists()
@@ -172,6 +187,36 @@ def test_worktree_report_covers_rcp_and_other_worktrees(svc, stub, research_root
     assert rows[t["task_id"]]["suggest"].startswith("remove: clean")
     assert rows["feature"]["owner"] == "other" and rows["feature"]["suggest"] == "review: uncommitted work"
     assert git(repo, "status", "--porcelain") == ""  # report never writes
+
+
+def test_retire_worktree_archives_ignored_files_and_keeps_branch(svc, stub, research_root, tmp_path):
+    repo = research_root / "alpha"
+    old = tmp_path / "elsewhere/old"
+    git(repo, "worktree", "add", "-q", "-b", "old-work", str(old))
+    (old / ".git/info").mkdir(parents=True, exist_ok=True) if (old / ".git").is_dir() else None
+    git(repo, "config", "core.excludesFile", str(tmp_path / "excludes"))
+    (tmp_path / "excludes").write_text(".agent-runtime/\n")
+    (old / ".agent-runtime").mkdir()
+    (old / ".agent-runtime/review.md").write_text("private review")
+    out = svc.retire_worktree(str(old), reason="test")
+    assert out["action"] == "removed folder" and out["branch_kept"] and not old.exists()
+    assert (Path(out["archive"]) / "ignored/.agent-runtime/review.md").read_text() == "private review"
+    assert git(repo, "branch", "--list", "old-work").strip() == "old-work"
+    dirty = tmp_path / "elsewhere/dirty"
+    git(repo, "worktree", "add", "-q", "-b", "dirty-work", str(dirty))
+    (dirty / "wip.md").write_text("wip")
+    with pytest.raises(RcpError) as err:
+        svc.retire_worktree(str(dirty))
+    assert err.value.code == "WORKTREE_ERROR" and dirty.exists()
+    t = writer(svc)
+    with pytest.raises(RcpError) as err:
+        svc.retire_worktree(t["worktree"])
+    assert err.value.code == "TASK_ACTIVE"
+    gone = tmp_path / "elsewhere/gone"
+    git(repo, "worktree", "add", "-q", "-b", "gone-work", str(gone))
+    import shutil; shutil.rmtree(gone)
+    assert svc.retire_worktree(str(gone))["action"].startswith("pruned")
+    assert "gone" not in git(repo, "worktree", "list")
 
 
 # access / roles -------------------------------------------------------------------------------------
@@ -276,4 +321,4 @@ def test_adopted_writer_task_closes_like_any_other(svc, stub, research_root):
     (Path(t["worktree"]) / "notes.md").write_text("n")
     svc.get_task_status(t["task_id"])
     c = svc.close_task(t["task_id"])["close"]
-    assert c["worktree_removed"] and c["branch_kept"] and c["snapshot_commit"]
+    assert c["worktree_removed"] and c["branch_kept"] and c["saved_untracked"] == ["notes.md"]

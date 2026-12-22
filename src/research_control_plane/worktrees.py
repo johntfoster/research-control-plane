@@ -1,9 +1,10 @@
 """Per-task Git worktrees for write tasks. The primary checkout is never written.
 
 Lifecycle: ``ensure_worktree`` creates ``<root>/<project>/<task-id>`` on branch
-``rcp/<task-id>``; ``close_worktree`` saves any uncommitted work as a commit on that branch,
-removes the folder, and deletes the branch only when another (non-``rcp/``) branch already
-contains it. Nothing unmerged is deleted unless the caller explicitly discards it.
+``rcp/<task-id>``. Before a folder is removed, ``preserve`` saves what removal would lose
+(uncommitted edits as a patch, untracked files, ignored non-cache files such as private
+``.agent-runtime`` notes) into a private archive outside Git. Nothing is committed on the
+task's behalf, so repository hooks are never bypassed.
 """
 
 from __future__ import annotations
@@ -19,9 +20,8 @@ from .policy import contained
 
 BRANCH_PREFIX = "rcp/"
 TASK_ID_RE = re.compile(r"^t-[0-9a-f]{12,32}$")
-# Untracked files above this size are not swept into a snapshot commit (build outputs, data).
+# Untracked files above this size are not archived; they block closing instead.
 SNAPSHOT_MAX_UNTRACKED_BYTES = 5 * 1024 * 1024
-SNAPSHOT_IDENTITY = ("research-control-plane", "rcp@localhost")
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -115,34 +115,75 @@ def contained_in_other_branch(repo: Path, branch: str) -> list[str]:
     return [b for b in out.split() if b != branch and not b.startswith(BRANCH_PREFIX)]
 
 
-def snapshot(path: Path, message: str) -> dict[str, Any]:
-    """Commit all uncommitted work in a task worktree so removing the folder loses nothing.
+# Ignored files that are caches or reproducible build trees: not archived when a folder goes.
+DISPOSABLE_PARTS = {"build", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv",
+                    ".jitcache", "node_modules", ".ipynb_checkpoints"}
 
-    Tracked edits and untracked files up to SNAPSHOT_MAX_UNTRACKED_BYTES are committed (hooks
-    skipped: this is a save point on the task branch, not a reviewed commit). Larger untracked
-    files are left in place and reported; the caller must not remove the folder then.
-    """
-    files = dirty_files(path)
-    if not files:
-        return {"committed": None, "skipped_large": []}
-    untracked = _git(path, "ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")
-    small, large = [], []
-    for rel in filter(None, untracked):
-        size = (path / rel).stat().st_size if (path / rel).is_file() else 0
-        (large if size > SNAPSHOT_MAX_UNTRACKED_BYTES else small).append(rel)
-    for args in (["add", "-u"], *(["add", "--", *small[i:i + 200]] for i in range(0, len(small), 200))):
-        proc = _git(path, *args)
-        if proc.returncode:
-            raise RcpError("WORKTREE_ERROR", "git add failed during snapshot", stderr=proc.stderr.strip()[-300:])
-    if not _git(path, "diff", "--cached", "--quiet").returncode:
-        return {"committed": None, "skipped_large": large}
-    ident = [] if _git(path, "config", "user.email").stdout.strip() else [
-        "-c", f"user.name={SNAPSHOT_IDENTITY[0]}", "-c", f"user.email={SNAPSHOT_IDENTITY[1]}"]
-    proc = subprocess.run(["git", "-C", str(path), *ident, "commit", "--no-verify", "-q", "-m", message],
+
+def _copy_rel(src_root: Path, rels: list[str], dest_root: Path) -> None:
+    """Copy relative paths (files, dirs, symlinks kept as links) from src_root to dest_root."""
+    if not rels:
+        return
+    dest_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    proc = subprocess.run(["rsync", "-a", "-r", "--relative", "--from0", "--files-from=-", "./", str(dest_root) + "/"],
+                          cwd=src_root, input="\0".join(r.rstrip("/") for r in rels) + "\0",
                           capture_output=True, text=True, check=False)
-    if proc.returncode:
-        raise RcpError("WORKTREE_ERROR", "snapshot commit failed", stderr=proc.stderr.strip()[-300:])
-    return {"committed": head_commit(path), "skipped_large": large}
+    if proc.returncode not in (0, 24):  # 24: a source file vanished mid-copy
+        raise RcpError("WORKTREE_ERROR", "rsync failed while preserving files", stderr=proc.stderr.strip()[-300:])
+
+
+def preserve(path: Path, dest: Path, uncommitted: bool = True) -> dict[str, Any]:
+    """Save everything a folder removal would lose into ``dest`` (private, outside Git).
+
+    - ``uncommitted.patch``: ``git diff --binary HEAD`` of tracked edits (no commit, no hooks);
+    - ``untracked/``: untracked, non-ignored files up to SNAPSHOT_MAX_UNTRACKED_BYTES each;
+    - ``ignored/``: ignored files and folders (e.g. private ``.agent-runtime`` notes and review
+      packages) except caches and build trees (DISPOSABLE_PARTS).
+    Larger untracked files are listed in ``skipped_large``; the caller must not remove then.
+    Read-only toward the checkout (``--no-optional-locks``).
+    """
+    out: dict[str, Any] = {"archive": str(dest), "patch_files": [], "untracked": [], "skipped_large": [],
+                           "ignored": [], "bytes": 0}
+    if uncommitted:
+        changed = [line[3:] for line in _git(path, "status", "--porcelain", "--untracked-files=no").stdout.splitlines()
+                   if line.strip()]
+        if changed:
+            diff = _git(path, "diff", "--binary", "HEAD").stdout
+            dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (dest / "uncommitted.patch").write_text(diff)
+            (dest / "base_commit").write_text((head_commit(path) or "") + "\n")
+            out["patch_files"] = changed
+        small = []
+        for rel in filter(None, _git(path, "ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")):
+            f = path / rel
+            size = f.lstat().st_size if f.is_file() or f.is_symlink() else 0
+            (out["skipped_large"] if size > SNAPSHOT_MAX_UNTRACKED_BYTES else small).append(rel)
+        _copy_rel(path, small, dest / "untracked")
+        out["untracked"] = small
+    ignored = [r for r in _git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
+                               "-z").stdout.split("\0")
+               if r and not (set(Path(r.rstrip("/")).parts) & DISPOSABLE_PARTS) and not r.endswith(".pyc")]
+    _copy_rel(path, ignored, dest / "ignored")
+    out["ignored"] = ignored
+    out["bytes"] = dir_size(dest) if dest.exists() else 0
+    return out
+
+
+def restore(path: Path, archive: Path) -> dict[str, Any]:
+    """Put a preserved archive back into a re-created worktree (re-opening a closed task)."""
+    restored: dict[str, Any] = {"patch": False, "untracked": False, "ignored": False}
+    patch = archive / "uncommitted.patch"
+    if patch.exists() and patch.read_text().strip():
+        apply_diff(path, patch.read_text())
+        restored["patch"] = True
+    for sub in ("untracked", "ignored"):
+        if (archive / sub).is_dir():
+            proc = subprocess.run(["rsync", "-a", "--ignore-existing", str(archive / sub) + "/", str(path) + "/"],
+                                  capture_output=True, text=True, check=False)
+            if proc.returncode:
+                raise RcpError("WORKTREE_ERROR", "rsync failed while restoring files", stderr=proc.stderr.strip()[-300:])
+            restored[sub] = True
+    return restored
 
 
 def remove_worktree(project_dir: Path, path: Path) -> None:
@@ -155,6 +196,11 @@ def remove_worktree(project_dir: Path, path: Path) -> None:
     _git(project_dir, "worktree", "prune")
     if path.parent.exists() and not any(path.parent.iterdir()):
         path.parent.rmdir()
+
+
+def prune_worktrees(repo: Path) -> None:
+    """Forget worktree records whose folders no longer exist (branches are untouched)."""
+    _git(repo, "worktree", "prune")
 
 
 def delete_branch(repo: Path, branch: str) -> None:
@@ -203,6 +249,10 @@ def list_worktrees(repo: Path) -> list[dict[str, Any]]:
             except RcpError:
                 row["dirty_files"] = None
             row["size_bytes"] = dir_size(path)
+            row["ignored_to_archive"] = [r for r in _git(path, "ls-files", "--others", "--ignored",
+                                                          "--exclude-standard", "--directory", "-z").stdout.split("\0")
+                                         if r and not (set(Path(r.rstrip("/")).parts) & DISPOSABLE_PARTS)
+                                         and not r.endswith(".pyc")]
         if branch:
             row["merged_into"] = contained_in_other_branch(repo, branch)
             row["ahead_of_primary_head"] = commits_ahead(repo, branch, head_commit(repo))

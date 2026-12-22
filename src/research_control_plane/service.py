@@ -41,8 +41,8 @@ from .routing import attachable, route_project
 from .status import project_status
 from .store import Store
 from .worktrees import (apply_diff, branch_exists, commits_ahead, contained_in_other_branch, delete_branch,
-                        dirty_files, ensure_worktree, git_repos_under, head_commit, list_worktrees,
-                        remove_worktree, snapshot, uncommitted_diff)
+                        dirty_files, ensure_worktree, git_repos_under, prune_worktrees, head_commit, list_worktrees,
+                        preserve, remove_worktree, restore, uncommitted_diff)
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 PAUSED = {"waiting_for_review"}
@@ -507,14 +507,22 @@ class Service:
                 "delivery": result.get("delivery")}
 
     # worktree lifecycle --------------------------------------------------------------------------
-    def close_task(self, task_id: str, discard: bool = False, reason: str | None = None) -> dict[str, Any]:
-        """Close a finished task's worktree without losing work.
+    def archive_dir(self, *parts: str) -> Path:
+        return self.config.state_dir / "archive" / Path(*parts)
 
-        1. Uncommitted work is committed on the task branch (``discard`` skips this).
+    def close_task(self, task_id: str, discard: bool = False, reason: str | None = None) -> dict[str, Any]:
+        """Close a finished task's worktree without losing work and without committing for it.
+
+        1. Everything removal would lose is preserved in a private archive under the state
+           dir (``archive/<project>/<task-id>``): uncommitted edits as ``uncommitted.patch``,
+           untracked files, and ignored non-cache files such as ``.agent-runtime`` notes.
+           Nothing is committed, so repository hooks and freezes are never bypassed.
         2. The worktree folder is removed.
-        3. The branch is deleted only if another non-``rcp/`` branch already contains it, if it
-           has no commits of its own, or if ``discard`` is set. Otherwise it is kept for review.
-        Read-only tasks are simply marked closed. Idempotent; refuses while the task is active.
+        3. The branch is deleted only if nothing was preserved and another non-``rcp/`` branch
+           contains it or it has no commits of its own; otherwise it is kept (a follow-up
+           re-creates the worktree from it and restores the archive).
+        ``discard`` drops uncommitted work, archive and an unmerged branch. Read-only tasks
+        are simply marked closed. Idempotent; refuses while the task is active.
         """
         task = self._task(task_id)
         if task["closed_at"]:
@@ -523,22 +531,25 @@ class Service:
             task = self.reconcile_task(task)  # the stored state may be stale
         if task["state"] in ACTIVE:
             raise RcpError("TASK_ACTIVE", "cancel or finish the task before closing it", state=task["state"])
-        outcome: dict[str, Any] = {"status": "closed", "discarded": discard, "snapshot_commit": None,
+        outcome: dict[str, Any] = {"status": "closed", "discarded": discard, "archive": None,
+                                   "saved_uncommitted": [], "saved_untracked": [], "saved_ignored": [],
                                    "worktree_removed": False, "branch": task["branch"], "branch_kept": False,
                                    "branch_deleted": False, "merged_into": [], "unmerged_commits": None}
         if task["worktree"]:
             repo, wt = Path(task["project_dir"]), Path(task["worktree"])
+            preserved = False
             if wt.exists():
                 if not discard:
-                    snap = snapshot(wt, f"rcp: save uncommitted work from task {task_id} at close\n\n"
-                                        f"Objective: {short(task['objective'], 200)}")
-                    outcome["snapshot_commit"] = snap["committed"]
-                    left = dirty_files(wt)
-                    if left:
-                        outcome.update(status="needs_attention", left_uncommitted=left,
-                                       large_untracked=snap["skipped_large"])
+                    dest = self.archive_dir(task["project_id"], task_id)
+                    saved = preserve(wt, dest)
+                    if saved["skipped_large"]:
+                        outcome.update(status="needs_attention", large_untracked=saved["skipped_large"])
                         self.store.event(task_id, "close_blocked", **outcome)
                         return self._view(task) | {"close": outcome}
+                    preserved = bool(saved["patch_files"] or saved["untracked"] or saved["ignored"])
+                    outcome.update(archive=str(dest) if preserved else None, archive_bytes=saved["bytes"],
+                                   saved_uncommitted=saved["patch_files"], saved_untracked=saved["untracked"],
+                                   saved_ignored=saved["ignored"])
                 remove_worktree(repo, wt)
                 outcome["worktree_removed"] = True
             branch = task["branch"]
@@ -546,7 +557,7 @@ class Service:
                 merged = contained_in_other_branch(repo, branch)
                 ahead = commits_ahead(repo, branch, task["base_commit"])
                 outcome.update(merged_into=merged, unmerged_commits=0 if merged else ahead)
-                if merged or ahead == 0 or discard:
+                if discard or (not preserved and (merged or ahead == 0)):
                     delete_branch(repo, branch)
                     outcome["branch_deleted"] = True
                 else:
@@ -556,13 +567,17 @@ class Service:
         return self._view(task) | {"close": outcome}
 
     def _reopen(self, task: dict[str, Any]) -> dict[str, Any]:
-        """A follow-up to a closed task: restore its worktree from the kept branch."""
+        """A follow-up to a closed task: restore its worktree from the kept branch and archive."""
         if task["worktree"]:
             if not task["branch"] or not branch_exists(Path(task["project_dir"]), task["branch"]):
                 raise RcpError("TASK_CLOSED", "task is closed and its branch was merged or deleted; start a new task",
                                task_id=task["task_id"])
             ensure_worktree(Path(task["project_dir"]), self.config.worktree_root, task["project_id"],
                             task["task_id"])
+            archive = (task["close_outcome"] or {}).get("archive")
+            if archive and Path(archive).is_dir() and not dirty_files(Path(task["worktree"])):
+                self.store.event(task["task_id"], "restored", archive=archive,
+                                 **restore(Path(task["worktree"]), Path(archive)))
         self.store.event(task["task_id"], "reopened")
         return self.store.update_task(task["task_id"], closed_at=None, close_outcome=None)
 
@@ -604,6 +619,42 @@ class Service:
         return {"dry_run": dry_run, "older_than_days": days, "closed": closed, "would_close": would_close,
                 "needs_attention": blocked + attention, "untracked_folders": orphans}
 
+    def retire_worktree(self, path: str, reason: str | None = None) -> dict[str, Any]:
+        """Remove a clean worktree that the control plane did not create (or whose task is
+        gone), losing nothing: ignored non-cache files are archived first under
+        ``archive/legacy/<repo>/<folder>``, the branch is always kept. Refuses uncommitted
+        work, a detached commit on no branch, the primary checkout, control-plane task
+        worktrees with an open task (use close_task), and anything outside the roots' repos."""
+        target = Path(path).expanduser()
+        for repo in git_repos_under(self.config.roots, set(self.config["skip_dirs"])):
+            for wt in list_worktrees(repo):
+                if Path(wt["path"]) != target and not (target.exists() and Path(wt["path"]).resolve() == target.resolve()):
+                    continue
+                for t in self.store.list_tasks(limit=100_000):
+                    if t["worktree"] and Path(t["worktree"]) == Path(wt["path"]) and not t["closed_at"]:
+                        raise RcpError("TASK_ACTIVE", "this is an open task's worktree; use close_task",
+                                       task_id=t["task_id"])
+                if not wt["exists"] or wt["prunable"]:
+                    prune_worktrees(repo)
+                    out = {"repo": repo.name, "path": wt["path"], "action": "pruned record (folder was gone)",
+                           "branch": wt["branch"]}
+                    self.store.event(None, "worktree_retired", reason=reason, **out)
+                    return out
+                if wt.get("dirty_files"):
+                    raise RcpError("WORKTREE_ERROR", "worktree has uncommitted work; review it first",
+                                   path=wt["path"], dirty_files=wt["dirty_files"])
+                if wt.get("detached") and not wt.get("merged_into"):
+                    raise RcpError("WORKTREE_ERROR", "detached commit is on no branch; review it first", path=wt["path"])
+                dest = self.archive_dir("legacy", repo.name, Path(wt["path"]).name)
+                saved = preserve(Path(wt["path"]), dest, uncommitted=False)
+                remove_worktree(repo, Path(wt["path"]))
+                out = {"repo": repo.name, "path": wt["path"], "action": "removed folder", "branch": wt["branch"],
+                       "branch_kept": bool(wt["branch"]), "archive": str(dest) if saved["ignored"] else None,
+                       "archived_ignored": saved["ignored"], "archive_bytes": saved["bytes"]}
+                self.store.event(None, "worktree_retired", reason=reason, **out)
+                return out
+        raise RcpError("PATH_ESCAPE", "not a linked worktree of a repository under the roots", path=path)
+
     def worktree_report(self) -> dict[str, Any]:
         """Read-only inventory of every linked worktree of every Git repository under the roots
         (control-plane and older ones alike), with a suggested disposition for each."""
@@ -631,6 +682,8 @@ class Service:
                     wt["suggest"] = "remove: clean, work already on another branch"
                 else:
                     wt["suggest"] = "remove folder, keep branch: clean, unmerged commits"
+                if wt["suggest"].startswith("remove") and wt.get("ignored_to_archive"):
+                    wt["suggest"] += "; retire_worktree archives its ignored files first"
                 rows.append(wt)
         counts: dict[str, int] = {}
         for r in rows:

@@ -1,6 +1,6 @@
 [project]
 name = "research-control-plane"
-version = "0.2.0"
+version = "0.3.0"
 description = "Registry, task routing and OpenCode session orchestration for a portfolio of research repositories"
 readme = "README.md"
 license = "Apache-2.0"

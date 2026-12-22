@@ -47,6 +47,8 @@ ROUTES = [
     ("get", "/api/session/{sessionID}/permission"), ("get", "/api/session/{sessionID}/message"),
     ("get", "/api/session/{sessionID}/inbox"), ("get", "/api/session/{sessionID}/form"),
     ("get", "/api/skill"), ("get", "/api/model"), ("get", "/api/location"), ("get", "/api/project"),
+    ("post", "/api/session/{sessionID}/fork"), ("post", "/api/session/{sessionID}/move"),
+    ("post", "/api/session/{sessionID}/agent"),
 ]
 
 
@@ -150,6 +152,22 @@ class StubOpenCode:
                 return
             self.messages[session_id].append(msg)
 
+    def human_session(self, directory: str, text: str = "please look at eq. 3", reply: str = "eq. 3 is fine",
+                      permissions: list[dict[str, str]] | None = None) -> str:
+        """A session John started himself in the TUI (no rcp metadata), with one exchange."""
+        with self.lock:
+            sid = f"ses_human{len(self.sessions):018d}"
+            self.sessions[sid] = {"id": sid, "projectID": "stub-project", "cost": 0,
+                                  "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                                  "time": {"created": now_ms(), "updated": now_ms()}, "title": "my own session",
+                                  "agent": "build", "model": {"providerID": "openai", "id": "gpt-6.1-sol"},
+                                  "permissions": permissions or [{"action": "*", "resource": "*", "effect": "allow"}],
+                                  "location": {"directory": directory}}
+            self.messages[sid] = [{"id": f"msg_hu{len(self.messages):020d}", "time": {"created": now_ms()},
+                                   "type": "user", "text": text}]
+            self.finish(sid, text=reply)
+            return sid
+
     def ask_permission(self, session_id: str, action: str = "shell", resource: str = "rm -rf x") -> None:
         self.permissions.setdefault(session_id, []).append(
             {"id": f"per_{len(self.permissions[session_id])}", "sessionID": session_id, "action": action,
@@ -235,7 +253,13 @@ class StubOpenCode:
         if template == "/api/session/active":
             return 200, {"data": {s: {"type": "running"} for s in sorted(self.active)}}
         if template == "/api/session" and method == "get":
-            return 200, {"data": list(self.sessions.values()), "cursor": {}}
+            rows = list(self.sessions.values())
+            if q.get("directory"):
+                rows = [s for s in rows if s["location"]["directory"] == q["directory"]]
+            if q.get("project"):
+                canon = {p["id"]: c for c, p in self.projects.items()}.get(q["project"])
+                rows = [s for s in rows if canon and s["location"]["directory"] == canon]
+            return 200, {"data": rows, "cursor": {}}
         if template == "/api/session" and method == "post":
             new_id = body.get("id") or f"ses_stub{len(self.sessions):020d}"
             if new_id in self.sessions:
@@ -293,6 +317,25 @@ class StubOpenCode:
         if template == "/api/session/{sessionID}/model":
             s["model"] = body["model"]
             return 204, None
+        if template == "/api/session/{sessionID}/agent":
+            s["agent"] = body["agent"]
+            return 204, None
+        if template == "/api/session/{sessionID}/move":
+            s["location"] = {"directory": body["directory"]}
+            return 204, None
+        if template == "/api/session/{sessionID}/fork":
+            if not self.messages[sid]:
+                return 400, {"_tag": "InvalidRequestError", "message": f"Cannot fork empty session: {sid}"}
+            new_id = f"ses_fork{len(self.sessions):019d}"
+            info = json.loads(json.dumps(s))  # inherits location, model, metadata, permissions
+            info.update(id=new_id, time={"created": now_ms(), "updated": now_ms()},
+                        title=(s.get("title") or "") + " (fork #1)",
+                        fork={"sessionID": sid, "boundary": {"type": "through", "messageID": self.messages[sid][-1]["id"]}})
+            info.pop("outcome", None)
+            info.pop("parentID", None)
+            self.sessions[new_id] = info
+            self.messages[new_id] = json.loads(json.dumps(self.messages[sid]))
+            return 200, {"data": info}
         if template == "/api/session/{sessionID}/interrupt":
             was = sid in self.active
             if was:

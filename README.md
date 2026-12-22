@@ -9,9 +9,13 @@ coordinates.
 - **Registry** (read-only): every top-level directory under the research root that has a
   valid `research-project.yml` (schema from
   [research-agent-workflows](https://github.com/johntfoster/research-agent-workflows)).
-- **Tasks**: project + objective + role + model + deliverables + idempotency key. Read-only
-  roles run at the project root with edits denied. Write roles get their own Git worktree on
-  branch `rcp/<task-id>` and can never touch the primary checkout.
+- **Tasks**: project + objective + role + model + deliverables + idempotency key. `reader`
+  tasks run at the project root with edits denied. `writer` tasks get their own Git worktree
+  on branch `rcp/<task-id>` and can never touch the primary checkout. Finished worktrees are
+  closed without losing work (uncommitted edits are committed on the branch first).
+- **Your own sessions**: sessions you start yourself in a project are visible to the
+  director, and it can continue one with `adopt_session`. That works on a fork, so your
+  session is never changed.
 - **OpenCode adapter**: talks only to the loopback OpenCode server owned by the current user.
   Session and first-message IDs are derived from the idempotency key, so retries never
   duplicate work.
@@ -55,11 +59,17 @@ uv run rcp layout                       # nested projects / non-project dirs (fl
 uv run rcp status <project>             # manifest verification + next_milestone + GOAL/plan + git
 uv run rcp route <project> "<objective>"   # skills/profiles exactly as agentctl would route
 uv run rcp models                       # model policy vs. what the server offers
-uv run rcp start <project> "<objective>" --role researcher --key <idempotency-key>
+uv run rcp start <project> "<objective>" --role reader --key <idempotency-key>
 uv run rcp task <task-id>               # reconciled state, approvals, turns, models used
 uv run rcp send <task-id> "<message>" --key <key> [--mode steer|queue]
 uv run rcp cancel <task-id>             # cancelled only after the server confirms
 uv run rcp reconcile                    # re-check every open task (run after restarts)
+uv run rcp close <task-id> [--discard]  # close a finished task's worktree (saves work first)
+uv run rcp sweep [--apply] [--days N]   # close worktrees of tasks finished > N days ago
+uv run rcp worktrees                    # every worktree under the roots, with a suggestion
+uv run rcp sessions <project>           # sessions in a project, whoever started them
+uv run rcp session <session-id>         # readable transcript of one session
+uv run rcp adopt <session-id> "<objective>" --role reader|writer --key <key>
 uv run rcp profile <project> latex-pdf  # resolve a named build profile (no execution yet)
 uv run rcp register-artifact <task-id> pdf build/main.pdf
 ```
@@ -67,19 +77,44 @@ uv run rcp register-artifact <task-id> pdf build/main.pdf
 Open a task's live session yourself: `opencode -s <session-id>` (TUI on the same background
 server), or find the `[rcp] <project>: <objective>` title in the web UI or phone app.
 
-Roles: `researcher` and `math-reviewer` are read-only. `implementer`,
-`reproducibility-reviewer`, `manuscript-editor` and `publication` write in their own
-worktree. Write roles must ask before running shell commands.
+Roles: `reader` (read-only) and `writer` (own worktree; asks before shell commands unless the
+host config allows them). The older names still work: `researcher` and `math-reviewer` are
+readers; `implementer`, `reproducibility-reviewer`, `manuscript-editor` and `publication`
+are writers.
 
 Task states: `queued → starting → running → waiting_for_approval | waiting_for_review |
 succeeded | failed | cancelling → cancelled`, plus `unknown` / `unavailable` while
-reconciling. A task reaches `succeeded` only when the turn finished **and** every declared
-deliverable exists. Otherwise it waits for review.
+reconciling. A task reaches `succeeded` when the turn finished, every declared deliverable exists, and
+(writers) nothing is left uncommitted in the worktree. Otherwise it waits for review, with
+the reason.
+
+## Worktrees: closing without losing work
+
+- `close` commits anything uncommitted on `rcp/<task-id>`, removes the folder, and deletes
+  the branch only if another branch already contains it (merged) or it has no commits.
+  Otherwise the branch is kept for you to merge or delete. `--discard` drops both; use it
+  only on purpose. Untracked files over 5 MB block the close and are listed.
+- A follow-up message to a closed task re-creates its worktree from the kept branch.
+- `sweep` does this for tasks that finished more than `worktrees.retention_days` ago (dry
+  run unless `--apply`) and lists tasks that have waited for review that long. Set
+  `worktrees.auto_sweep: true` to run it on every reconcile.
+- `worktrees` lists every worktree of every repository under the roots, including older
+  ones the control plane did not create, and suggests what to do with each. It changes
+  nothing.
+
+## Continuing a session you started
+
+`adopt` forks the session and runs the task on the fork. Your session is never prompted,
+moved or changed, even if it is busy. A `reader` fork stays in your checkout with read-only
+permissions. A `writer` fork moves to a new worktree branched from your checkout's HEAD;
+your uncommitted edits to tracked files are carried over, untracked files are not (the task
+is told which).
 
 ## Enable execution (operator checklist)
 
 1. Add the project under `projects:` with a `classification`. Add `allow_write: true` only
-   if write roles are wanted.
+   if write roles are wanted. (`default_read_access: true` lets every project with a valid
+   manifest run reader tasks without an entry.)
 2. Set `enable_execution: true`.
 3. Run `uv run rcp models` and check that the default and fallback models are listed and
    active.
@@ -96,8 +131,9 @@ every open task.
 - Disable: remove the MCP entry, or set `enable_execution: false`.
 - State: `~/.local/state/research-control-plane/` can be deleted; task history is lost but
   projects are not.
-- Sessions created by the bridge are titled `[rcp] …` and carry `metadata.rcp_task_id`.
-  Delete them in OpenCode if wanted. No other session is ever modified.
+- Sessions created by the bridge (including forks made by `adopt`) are titled `[rcp] …` and
+  carry `metadata.rcp_task_id`. Delete them in OpenCode if wanted. No other session is ever
+  modified.
 - Worktrees: `git worktree remove <worktree_root>/<project>/<task-id>`, then
   `git branch -D rcp/<task-id>`. Primary checkouts are never written.
 

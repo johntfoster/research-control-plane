@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 — 2026-12-22
+
+- Worktree lifecycle (ADR-016): uncommitted work blocks `succeeded`; `close_task` saves
+  uncommitted work as a commit, removes the folder and deletes only merged or empty
+  branches; follow-ups re-open closed tasks; `sweep` (dry run by default, optional
+  `worktrees.auto_sweep`); read-only `worktree_report` across every repository.
+- Tasks without declared deliverables can succeed.
+- Sessions of any origin (ADR-017): `list_project_sessions`, `read_session`, and
+  `adopt_session`, which continues a session on a fork and never changes the original;
+  writers continue in a new worktree with the original's uncommitted edits carried over.
+- Roles `reader` / `writer` (old names kept as aliases); `default_read_access` (ADR-018).
+- Removed the `search_research` / `submit_knowledge_candidate` placeholders.
+- New error codes `TASK_ACTIVE`, `TASK_CLOSED`, `SESSION_NOT_FOUND`; store migration 3.
+
 ## 0.2.0 — 2026-12-20 (P2)
 
 - Renamed to research-control-plane (`research_control_plane`, CLI `rcp`, MCP `rcp-mcp`,

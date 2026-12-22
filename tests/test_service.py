@@ -127,11 +127,11 @@ def test_retry_after_lost_response_reuses_server_side_ids(svc, stub):
 
 
 # lifecycle mapping ------------------------------------------------------------------------------
-def test_turn_success_without_deliverables_awaits_review(svc, stub):
+def test_turn_success_without_deliverables_succeeds(svc, stub):
     t = start(svc)
     status = svc.get_task_status(t["task_id"])
-    assert status["state"] == "waiting_for_review"
-    assert "no deliverables" in status["state_reason"]
+    assert status["state"] == "succeeded"
+    assert status["state_reason"] == "backend turn succeeded"
     assert status["model_usage"][0]["model"] == "claude-agent/opus"
 
 
@@ -146,6 +146,12 @@ def test_success_requires_deliverables(svc, stub):
     (Path(t["worktree"]) / "notes/result.md").write_text("ok")
     stub.sessions[t["session_id"]]["time"]["idle"] += 1
     svc.send_task_message(t["task_id"], "recheck", "m1")
+    stub.finish(t["session_id"])
+    s = svc.get_task_status(t["task_id"])  # present but not committed yet
+    assert s["state"] == "waiting_for_review" and "uncommitted" in s["state_reason"]
+    git(Path(t["worktree"]), "add", "-A")
+    git(Path(t["worktree"]), "commit", "-q", "-m", "result")
+    svc.send_task_message(t["task_id"], "recheck", "m2")
     stub.finish(t["session_id"])
     assert svc.get_task_status(t["task_id"])["state"] == "succeeded"
 
@@ -219,8 +225,8 @@ def test_bridge_restart_keeps_mappings_and_reconciles(svc, stub):
     assert fresh.list_tasks()["tasks"][0]["session_id"] == t["session_id"]
     stub.finish(t["session_id"])
     out = fresh.reconcile_all()["reconciled"]
-    assert out == [{"task_id": t["task_id"], "before": "running", "after": "waiting_for_review",
-                    "reason": "turn finished; no deliverables declared, awaiting review"}]
+    assert out == [{"task_id": t["task_id"], "before": "running", "after": "succeeded",
+                    "reason": "backend turn succeeded"}]
     assert len(stub.sessions) == 1
 
 
@@ -303,7 +309,7 @@ def test_provider_error_switches_same_session_to_fallback(svc, stub):
     models = [u["model"] for u in s["model_usage"]]
     assert models == ["claude-agent/opus", "ollama-local/qwen4:35b-a3b"]
     assert s["model_usage"][0]["error_type"] == "ProviderError"
-    assert s["state"] == "waiting_for_review"
+    assert s["state"] == "succeeded"
     assert len(stub.sessions) == 1
 
 
@@ -377,13 +383,6 @@ def test_model_policy_report(svc):
     assert report["fallback"]["listed"]
     assert "opencode" in report["refused_providers"] and "ollama-laptop" in report["refused_providers"]
     assert "claude-agent/claude-opus-5" not in report["available_allowed"]  # deprecated
-
-
-def test_not_implemented_tools(svc):
-    for fn in (svc.search_research, svc.submit_knowledge_candidate):
-        with pytest.raises(RcpError) as err:
-            fn()
-        assert err.value.code == "NOT_IMPLEMENTED"
 
 
 # reading the answer back (P3 finding) -------------------------------------------------------------

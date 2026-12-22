@@ -123,7 +123,7 @@ directories (P5 should keep agentctl's no-shadowing rule).
 - **Web UI and phone app.** Not exercised by the agent; they need John's devices. The
   session is on the same server they use, so the left-alive session is the test.
 - **Builds and artifact serving.** Profiles resolve and validate only (P6/P6b).
-- **Knowledge tools.** These return `NOT_IMPLEMENTED` (P7).
+- **Knowledge tools.** Not built (P7); the placeholders were removed in 0.3.0.
 - **Per-caller ACLs on tasks.** There is a single caller (the director). The requester is
   recorded but not enforced.
 - **Cost and budget limits.** Only the 24 h wall-clock limit is enforced; there are no
@@ -136,3 +136,20 @@ directories (P5 should keep agentctl's no-shadowing rule).
 3. Enable `locally-conservative-fft-rkpm` read-only in the host config and set
    `enable_execution: true`.
 4. Run one read-only director task on that paper.
+
+## 0.3.0 live checks (2026-12-22)
+
+- Fork semantics probed on the live 2.6.5 server with a throwaway fork (deleted after): no
+  `parentID`, `fork.sessionID` set, full history copied, location/model/metadata/permissions
+  inherited; `PATCH` replaced permissions/metadata/title; `move` relocated it; the original
+  was byte-identical afterwards. Forking an empty session fails ("Cannot fork empty session").
+- End-to-end `adopt_session` (reader) on a real human-started session: the fork got the
+  read-only ruleset before its first prompt, answered from the copied history, reached
+  `succeeded`, and closed; the original's info and message count were unchanged.
+  This exposed copied history being counted as the task's model usage; usage now counts only
+  messages created after the task (test added).
+- `list_project_sessions` with the OpenCode `project` filter also returns sessions located in
+  that repository's worktrees.
+- `worktree_report` and a dry-run `sweep` ran against the live roots read-only.
+- `RCP_LIVE=1` read-only suite: pass.
+

@@ -9,6 +9,11 @@ shared_core: ~/projects/research/research-agent-workflows   # fallback research-
 
 enable_execution: false               # nothing reaches OpenCode until this is true
 task_wall_clock_hours: 24             # a task pauses for review after this much wall-clock time
+default_read_access: false            # true: any valid-manifest project may run reader tasks
+
+worktrees:
+  retention_days: 2                   # sweep closes worktrees of tasks finished longer ago
+  auto_sweep: false                   # true: every reconcile also sweeps (closes, never discards)
 
 opencode:
   service_file: ~/.config/opencode/service.json   # password read at call time, never logged
@@ -19,7 +24,8 @@ models:
   fallback: ollama-local/qwen4:35b-a3b  # host-specific local model used when a provider fails
   allowed_providers: [claude-agent, ollama-local, openai]   # everything else is refused
 
-# Fail closed: only projects listed here (with a classification) can run tasks.
+# Fail closed: only projects listed here (with a classification) can run tasks
+# (reader tasks also run elsewhere when default_read_access is true).
 projects:
   example-paper:
     classification: unpublished-research

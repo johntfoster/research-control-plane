@@ -34,9 +34,12 @@ def parse_model(model: str) -> tuple[str, str]:
     return provider, model_id
 
 
-def project_policy(config: Config, project_id: str) -> dict[str, Any]:
-    """Fail closed: a project without a host overlay entry cannot run tasks."""
+def project_policy(config: Config, project_id: str, write: bool = False) -> dict[str, Any]:
+    """A project without a classified host entry cannot run tasks, except READ tasks when
+    ``default_read_access`` is on (the manifest itself must still validate)."""
     overlay = config.project_overlay(project_id)
+    if not overlay and not write and config["default_read_access"]:
+        return {"classification": "unclassified", "allow_write": False, "default_read_access": True}
     if not overlay or overlay.get("classification", "unclassified") == "unclassified":
         raise RcpError("PROJECT_NOT_ENABLED",
                        "project has no classified entry in the host config", project_id=project_id)

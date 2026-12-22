@@ -143,6 +143,23 @@
     },
     "duplicate": {
       "type": "boolean"
+    },
+    "closed": {
+      "type": "boolean",
+      "description": "worktree closed (close_task/sweep); a follow-up re-opens a kept branch"
+    },
+    "closed_at": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "source_session_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "adopted tasks: the session that was forked (never modified)"
     }
   }
 }

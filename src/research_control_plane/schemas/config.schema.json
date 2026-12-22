@@ -35,9 +35,25 @@
     "enable_execution": {
       "type": "boolean"
     },
+    "default_read_access": {
+      "type": "boolean"
+    },
     "task_wall_clock_hours": {
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retention_days": {
+          "type": "number",
+          "minimum": 0
+        },
+        "auto_sweep": {
+          "type": "boolean"
+        }
+      }
     },
     "opencode": {
       "type": "object",

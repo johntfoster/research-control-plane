@@ -75,10 +75,12 @@ from `service.json` when each call is made. It is not ACP and not an embedded se
 - Backend session state, task state and scientific `review_state` are kept separate.
 
 **ADR-006 Bridge = Python MCP server (official SDK 2.x, stdio).**
-- Tools: `list_projects`, `get_project`, `get_project_status`, `start_project_task`,
-  `get_task_status`, `list_tasks`, `send_task_message`, `cancel_task`, `list_artifacts`,
-  `get_artifact`, `register_artifact`, `search_research`, `submit_knowledge_candidate`.
-- The last two return `NOT_IMPLEMENTED` until P7.
+- Tools: `list_projects`, `get_project`, `get_project_status`, `sync_backend_projects`,
+  `start_project_task`, `get_task_status`, `get_task_output`, `list_tasks`,
+  `send_task_message`, `cancel_task`, `close_task`, `sweep_worktrees`, `worktree_report`,
+  `list_project_sessions`, `read_session`, `adopt_session`, `list_artifacts`, `get_artifact`,
+  `register_artifact`.
+- No placeholder tools: knowledge search is added when it exists (ADR-008).
 - Every result has structured content: `{ok, result}` or `{ok: false, error: {code,
   message, details}}`.
 
@@ -92,7 +94,8 @@ from `service.json` when each call is made. It is not ACP and not an embedded se
   therefore point at `.agent/shared/skills` + `agent_local/skills` instead of generating a
   `.opencode/skills` copy. That change belongs to the P5 shared-core release.
 
-**ADR-008 Knowledge: deferred to P7.**
+**ADR-008 Knowledge: deferred to P7.** The `search_research` / `submit_knowledge_candidate`
+placeholders were removed in 0.3.0; tools that only return `NOT_IMPLEMENTED` confused callers.
 
 **ADR-009 Artifacts.**
 - A record holds a file, or a directory with per-file sha256 plus an aggregate digest.
@@ -108,6 +111,7 @@ from `service.json` when each call is made. It is not ACP and not an embedded se
   writers never share a worktree.
 - Read-only tasks run at the project root.
 - The bridge itself never writes a primary checkout.
+- Worktrees are closed explicitly, not when the task finishes (ADR-016).
 
 **ADR-011 Flat research root.**
 - One project per top-level directory; the directory name is not the ID.
@@ -155,3 +159,43 @@ Why an allowlist:
   becomes `unknown` and is never re-spawned.
 - If the server is unreachable, the task becomes `unavailable` and keeps its last known
   state.
+
+**ADR-016 Worktree lifecycle (0.3.0).** Worktrees were created and never removed, and a task
+could report `succeeded` with edits left uncommitted.
+- Done means: the turn finished, declared deliverables exist, and the worktree has nothing
+  uncommitted. Uncommitted work holds the task at `waiting_for_review` with the file list.
+  A task with no declared deliverables can now succeed (it used to wait for review forever).
+- `close_task` commits any uncommitted work on `rcp/<task-id>` (hooks skipped: a save point,
+  not a reviewed commit; untracked files over 5 MB are left and block the close), removes the
+  folder, and deletes the branch only when another non-`rcp/` branch contains it, when it
+  has no commits of its own, or when the caller passes `discard`. So closing never loses work;
+  at worst a branch waits to be merged or deleted.
+- A follow-up to a closed task re-creates its worktree from the kept branch.
+- `sweep` closes tasks that finished more than `worktrees.retention_days` ago and lists tasks
+  waiting for review that long; dry run by default. `worktrees.auto_sweep` runs it on every
+  reconcile (off by default). Folders under the worktree root with no open task are reported.
+- `worktree_report` inventories every linked worktree of every repository under the roots,
+  including ones made before the control plane, read-only.
+
+**ADR-017 Sessions of any origin; adoption by fork (0.3.0).** John also works in project
+sessions directly (TUI, web, phone); the director must be able to see and continue them.
+- `list_project_sessions` and `read_session` cover every session located in a registered
+  project or its control-plane worktrees, whoever started it. Others are `PATH_ESCAPE`.
+- `adopt_session` forks the session (`POST /api/session/{id}/fork`, full history). Verified
+  live on 2.6.5: the fork has no `parentID` (it never wakes the original), records
+  `fork.sessionID`, and inherits the original's location, model, metadata and permissions.
+  The original is never prompted, moved or changed, so it does not matter if it is busy.
+- The fork's permissions are replaced with the role's ruleset before anything prompts it.
+  Readers stay at the original location. Writers get a new worktree branched from the
+  original checkout's HEAD; its uncommitted tracked edits are carried over with
+  `git diff --binary HEAD | git apply` (read with `--no-optional-locks`, so the original
+  checkout's index is not touched), untracked files are listed but not copied, and the fork
+  is moved there (`POST /api/session/{id}/move`).
+- The fork ID cannot be chosen, so an adopted task stores `pending:<task-id>` until the fork
+  exists; a retried adoption finds an earlier fork by `metadata.rcp_task_id` instead of
+  forking twice.
+
+**ADR-018 Two roles; default read access (0.3.0).** `reader` and `writer` replace the six
+plan roles, which remain accepted as aliases. With `default_read_access: true`, any project
+whose manifest validates may run reader tasks without a host entry; writer tasks still need
+`allow_write` in the host config.

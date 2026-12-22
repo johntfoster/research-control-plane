@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "list_projects", "get_project", "get_project_status", "start_project_task", "get_task_status",
     "get_task_output", "sync_backend_projects",
     "list_tasks", "send_task_message", "cancel_task", "list_artifacts", "get_artifact", "register_artifact",
-    "search_research", "submit_knowledge_candidate",
+    "close_task", "sweep_worktrees", "worktree_report", "list_project_sessions", "read_session", "adopt_session",
 }
 
 
@@ -52,7 +52,7 @@ def test_stdio_tools_and_structured_errors(tmp_path, research_root, stub):
             assert again.structured_content["result"]["duplicate"] is True
 
             status = await client.call_tool("get_task_status", {"task_id": task["task_id"]})
-            assert status.structured_content["result"]["state"] == "waiting_for_review"
+            assert status.structured_content["result"]["state"] == "succeeded"
 
             missing = await client.call_tool("get_project", {"project_id": "nope"})
             assert missing.is_error is True
@@ -61,8 +61,10 @@ def test_stdio_tools_and_structured_errors(tmp_path, research_root, stub):
                 "project_id": "alpha", "objective": "x", "role": "researcher", "idempotency_key": "mcp-2",
                 "model": "opencode/big-pickle"})
             assert refused.structured_content["error"]["code"] == "PROVIDER_NOT_ALLOWED"
-            later = await client.call_tool("search_research", {"query": "x"})
-            assert later.structured_content["error"]["code"] == "NOT_IMPLEMENTED"
+            closed = await client.call_tool("close_task", {"task_id": task["task_id"]})
+            assert closed.structured_content["result"]["closed"] is True
+            sessions = await client.call_tool("list_project_sessions", {"project_id": "alpha"})
+            assert [s["session_id"] for s in sessions.structured_content["result"]["sessions"]] == [task["session_id"]]
             return task
 
     task = anyio.run(scenario)
@@ -90,5 +92,5 @@ def test_mcp_restart_reconciles_on_startup(tmp_path, research_root, stub):
     assert task["state"] == "running"
     stub.finish(task["session_id"])
     tasks = anyio.run(after)  # new bridge process; startup reconcile already ran
-    assert tasks[0]["task_id"] == task["task_id"] and tasks[0]["state"] == "waiting_for_review"
+    assert tasks[0]["task_id"] == task["task_id"] and tasks[0]["state"] == "succeeded"
     assert len(stub.sessions) == 1

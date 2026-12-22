@@ -4,13 +4,21 @@ Task lifecycle (handoff §6.1, plus a review pause):
 
     queued -> starting -> running -> succeeded | failed
                            |  +--> waiting_for_approval -> running
-                           |  +--> waiting_for_review (deliverables unverified, 24 h limit,
-                           |                           interrupted outside the bridge)
+                           |  +--> waiting_for_review (deliverables missing, uncommitted work in
+                           |                           the worktree, 24 h limit, interrupted
+                           |                           outside the bridge)
                            +-----> cancelling -> cancelled   (only after backend confirms)
     unavailable / unknown -> reconcile with the backend before any retry; never re-spawn.
 
 All backend writes use client IDs derived from the task's idempotency key, so a retried call
 returns the original session/message instead of creating new work.
+
+Worktrees are closed separately from task state (``close_task``/``sweep``): uncommitted work is
+saved as a commit on the task branch first, so closing never loses anything; a branch is
+deleted only once another branch contains it, or when explicitly discarded.
+
+Adopted tasks (``adopt_session``) start from a FORK of an existing session, typically one
+John opened himself. The original session is never prompted, moved or changed.
 """
 
 from __future__ import annotations
@@ -32,10 +40,14 @@ from .registry import Project, Registry
 from .routing import attachable, route_project
 from .status import project_status
 from .store import Store
-from .worktrees import ensure_worktree
+from .worktrees import (apply_diff, branch_exists, commits_ahead, contained_in_other_branch, delete_branch,
+                        dirty_files, ensure_worktree, git_repos_under, head_commit, list_worktrees,
+                        remove_worktree, snapshot, uncommitted_diff)
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 PAUSED = {"waiting_for_review"}
+ACTIVE = {"queued", "starting", "running", "waiting_for_approval", "cancelling"}
+PENDING_SESSION = "pending:"  # placeholder until an adopted task's fork exists
 # OpenCode 2.6.5 TUI joins the background service (the same server the bridge uses).
 ATTACH_HINT = "opencode -s {session}"
 
@@ -55,6 +67,11 @@ class Backend(Protocol):  # the subset of OpenCodeBackend the service relies on
     def list_models(self) -> list[dict[str, Any]]: ...
     def list_backend_projects(self) -> list[dict[str, Any]]: ...
     def ensure_project(self, directory: str) -> dict[str, Any]: ...
+    def list_sessions(self, **params: Any) -> list[dict[str, Any]]: ...
+    def fork_session(self, session_id: str) -> dict[str, Any]: ...
+    def move_session(self, session_id: str, directory: str) -> None: ...
+    def update_session(self, session_id: str, **fields: Any) -> None: ...
+    def set_agent(self, session_id: str, agent: str) -> None: ...
 
 
 def _sha(value: Any) -> str:
@@ -199,9 +216,9 @@ class Service:
         project = self.registry.get(project_id)
         if not project.valid:
             raise RcpError("INVALID_MANIFEST", "project manifest fails schema validation", errors=project.errors)
-        overlay = project_policy(self.config, project_id)
         settings = role_settings(self.config, role)
         write = bool(settings.get("write"))
+        overlay = project_policy(self.config, project_id, write)
         if write and not overlay.get("allow_write", False):
             raise RcpError("WRITE_NOT_ALLOWED", "write roles are not enabled for this project", role=role)
         provider, model_id = choose_model(self.config, overlay, model)
@@ -238,6 +255,8 @@ class Service:
         backend = self._require_backend()
         task_id = task["task_id"]
         try:
+            if task["source_session_id"]:
+                return self._advance_adopted(task)
             if task["write"] and not task["worktree"]:
                 wt = ensure_worktree(Path(task["project_dir"]), self.config.worktree_root,
                                      task["project_id"], task_id)
@@ -246,44 +265,139 @@ class Service:
                 self.store.event(task_id, "worktree", **wt)
             task = self.store.update_task(task_id, state="starting")
             identity = self._checked_identity(task)
-            settings = role_settings(self.config, task["role"])
-            permissions = permission_ruleset(task["directory"], bool(task["write"]), settings.get("shell", "deny"))
             info = backend.create_session(
                 session_id=task["session_id"], title=task["title"], directory=task["directory"],
                 agent=task["agent"], provider=task["model_provider"], model=task["model_id"],
                 metadata={"rcp_task_id": task_id, "project_id": task["project_id"], "role": task["role"]},
-                permissions=permissions)
+                permissions=self._permissions(task))
             if info.get("id") != task["session_id"]:
                 raise RcpError("BACKEND_ERROR", "backend returned a different session id",
                                expected=task["session_id"], got=info.get("id"))
-            loaded = backend.list_skills(task["directory"])
-            attach, text_only = attachable(task["routed_skills"], loaded)
-            text = self._initial_prompt(task, text_only)
-            self._send(task, "initial", task["first_message_id"], text, "steer", attach)
-            now = self.clock()
-            hours = float(self.config["task_wall_clock_hours"])
-            task = self.store.update_task(task_id, state="running", state_reason=None, error=None,
-                                          attached_skills=attach, backend_identity=identity,
-                                          started_at=task["started_at"] or now,
-                                          deadline_at=task["deadline_at"] or now + hours * 3600)
-            self.store.event(task_id, "started", session_id=task["session_id"],
-                             attached=[s["id"] for s in attach], text_only=[s["name"] for s in text_only])
+            task = self._kickoff(task, identity)
         except RcpError as exc:
-            if exc.code in ("BACKEND_UNAVAILABLE", "BACKEND_IDENTITY_MISMATCH"):
-                task = self.store.update_task(task_id, error=exc.as_dict(),
-                                              state_reason="start incomplete; retry or reconcile resumes it")
-                self.store.event(task_id, "start_deferred", error=exc.as_dict())
-            else:
-                task = self.store.update_task(task_id, state="failed", error=exc.as_dict(),
-                                              finished_at=self.clock())
-                self.store.event(task_id, "start_failed", error=exc.as_dict())
+            task = self._start_error(task_id, exc)
         return task
 
-    def _initial_prompt(self, task: dict[str, Any], text_only: list[dict[str, str]]) -> str:
+    def _permissions(self, task: dict[str, Any]) -> list[dict[str, str]]:
+        settings = role_settings(self.config, task["role"])
+        return permission_ruleset(task["directory"], bool(task["write"]), settings.get("shell", "deny"))
+
+    def _kickoff(self, task: dict[str, Any], identity: dict[str, Any], preface: list[str] | None = None) -> dict[str, Any]:
+        """Send the (idempotent) initial message and mark the task running."""
+        backend = self._require_backend()
+        task_id = task["task_id"]
+        loaded = backend.list_skills(task["directory"])
+        attach, text_only = attachable(task["routed_skills"], loaded)
+        text = self._initial_prompt(task, text_only, preface)
+        self._send(task, "initial", task["first_message_id"], text, "steer", attach)
+        now = self.clock()
+        hours = float(self.config["task_wall_clock_hours"])
+        task = self.store.update_task(task_id, state="running", state_reason=None, error=None,
+                                      attached_skills=attach, backend_identity=identity,
+                                      started_at=task["started_at"] or now,
+                                      deadline_at=task["deadline_at"] or now + hours * 3600)
+        self.store.event(task_id, "started", session_id=task["session_id"],
+                         attached=[s["id"] for s in attach], text_only=[s["name"] for s in text_only])
+        return task
+
+    def _start_error(self, task_id: str, exc: RcpError) -> dict[str, Any]:
+        if exc.code in ("BACKEND_UNAVAILABLE", "BACKEND_IDENTITY_MISMATCH"):
+            task = self.store.update_task(task_id, error=exc.as_dict(),
+                                          state_reason="start incomplete; retry or reconcile resumes it")
+            self.store.event(task_id, "start_deferred", error=exc.as_dict())
+        else:
+            task = self.store.update_task(task_id, state="failed", error=exc.as_dict(),
+                                          finished_at=self.clock())
+            self.store.event(task_id, "start_failed", error=exc.as_dict())
+        return task
+
+    def _advance_adopted(self, task: dict[str, Any]) -> dict[str, Any]:
+        """Start an adopted task: fork the source session, lock the fork down to the role's
+        permissions BEFORE anything prompts it, and (write roles) move it into a fresh worktree
+        branched from the source checkout's HEAD with the source's uncommitted edits carried
+        over. Every step is idempotent; the source session is only ever read."""
+        backend = self._require_backend()
+        task_id = task["task_id"]
+        task = self.store.update_task(task_id, state="starting")
+        identity = self._checked_identity(task) if not task["session_id"].startswith(PENDING_SESSION) \
+            else backend.identity()
+        carry: dict[str, Any] = {}
+        if task["write"] and not task["worktree"]:
+            source_dir = Path(task["directory"])  # the source session's checkout
+            base = head_commit(source_dir)
+            diff, untracked = uncommitted_diff(source_dir)
+            wt = ensure_worktree(Path(task["project_dir"]), self.config.worktree_root, task["project_id"],
+                                 task_id, base=base)
+            if diff.strip() and not dirty_files(Path(wt["worktree"])):
+                apply_diff(Path(wt["worktree"]), diff)
+            carry = {"source_directory": str(source_dir), "source_head": base,
+                     "carried_files": dirty_files(Path(wt["worktree"])), "untracked_not_carried": untracked}
+            task = self.store.update_task(task_id, worktree=wt["worktree"], branch=wt["branch"],
+                                          base_commit=wt["base_commit"], directory=wt["worktree"])
+            self.store.event(task_id, "worktree", **wt, **carry)
+        elif task["write"]:
+            for ev in reversed(self.store.events(task_id, limit=50)):
+                if ev["kind"] == "worktree":
+                    carry = {k: ev["detail"].get(k) for k in ("source_directory", "source_head", "carried_files",
+                                                                "untracked_not_carried")}
+                    break
+        sid = task["session_id"]
+        if sid.startswith(PENDING_SESSION):
+            sid = (self._find_fork(task, carry.get("source_directory"))
+                   or backend.fork_session(task["source_session_id"])["id"])
+            # Lock the copy down first: it inherited the source's (possibly permissive) rules.
+            backend.update_session(sid, title=task["title"], permissions=self._permissions(task),
+                                   metadata={"rcp_task_id": task_id, "project_id": task["project_id"],
+                                             "role": task["role"], "adopted_from": task["source_session_id"]})
+            task = self.store.update_task(task_id, session_id=sid)
+            self.store.event(task_id, "forked", source_session_id=task["source_session_id"], session_id=sid)
+        info = backend.get_session(sid) or {}
+        if (info.get("location") or {}).get("directory") != task["directory"]:
+            backend.move_session(sid, task["directory"])
+        if info.get("agent") != task["agent"]:
+            backend.set_agent(sid, task["agent"])
+        model = info.get("model") or {}
+        if (model.get("providerID"), model.get("id")) != (task["model_provider"], task["model_id"]):
+            backend.set_model(sid, task["model_provider"], task["model_id"])
+        preface = [f"This session is a copy (fork) of session {task['source_session_id']}, which was started "
+                   "outside the control plane. That original is unchanged and does not see your replies."]
+        if task["write"] and carry:
+            preface.append(
+                f"Your working directory is now {task['directory']}: a separate worktree on branch {task['branch']} "
+                f"created from commit {carry.get('source_head')} of {carry.get('source_directory')}. Paths under "
+                f"{carry.get('source_directory')} in the conversation above are the same relative paths here; "
+                "you cannot read or write the original checkout.")
+            carried = carry.get("carried_files") or []
+            if carried:
+                preface.append(f"{len(carried)} file(s) with uncommitted edits in the original checkout were "
+                               "carried over as uncommitted changes here: " + ", ".join(carried[:20]))
+            if carry.get("untracked_not_carried"):
+                preface.append("Untracked files in the original checkout were NOT carried over: "
+                               + ", ".join(carry["untracked_not_carried"][:20]))
+        return self._kickoff(task, identity, preface)
+
+    def _find_fork(self, task: dict[str, Any], source_dir: str | None = None) -> str | None:
+        """Recover the fork made by an interrupted adoption (same task id in its metadata)."""
+        backend = self._require_backend()
+        dirs = [task["directory"], task["project_dir"]] + ([source_dir] if source_dir else [])
+        for directory in dict.fromkeys(dirs):
+            for s in backend.list_sessions(directory=directory, limit=200):
+                meta = s.get("metadata") or {}
+                if meta.get("rcp_task_id") == task["task_id"] and \
+                        (s.get("fork") or {}).get("sessionID") == task["source_session_id"]:
+                    return s["id"]
+        return None
+
+    def _initial_prompt(self, task: dict[str, Any], text_only: list[dict[str, str]],
+                        preface: list[str] | None = None) -> str:
         lines = [
             f"[rcp task {task['task_id']}] role: {task['role']} "
             f"({'write, task worktree only' if task['write'] else 'read-only'})",
             f"Project: {task['project_id']}. Work only inside {task['directory']} and follow its AGENTS.md.",
+        ]
+        if preface:
+            lines += ["", *preface]
+        lines += [
             "",
             "Objective:",
             task["objective"].strip(),
@@ -343,7 +457,7 @@ class Service:
         result: dict[str, Any] = {"task_id": task["task_id"], "session_id": task.get("session_id"),
                                   "state": task["state"], "message_id": None, "model": None,
                                   "text": "", "truncated": False}
-        if not task.get("session_id"):
+        if not task.get("session_id") or task["session_id"].startswith(PENDING_SESSION):
             return result
         messages = self._require_backend().messages(task["session_id"])
         newest = sorted(messages, key=lambda m: (m.get("time") or {}).get("created") or 0, reverse=True)
@@ -375,6 +489,8 @@ class Service:
         task = self._task(task_id)
         if task["state"] in ("cancelling", "cancelled", "queued", "starting"):
             raise RcpError("TASK_NOT_ACTIVE", "task cannot accept messages in this state", state=task["state"])
+        if task["closed_at"]:
+            task = self._reopen(task)
         self._checked_identity(task)
         message_id = derive_message_id(task_id, "followup\0" + idempotency_key)
         prior = [t for t in self.store.turns(task_id) if t["message_id"] == message_id and t["accepted"]]
@@ -390,6 +506,138 @@ class Service:
                 "disposition": "duplicate" if prior else ("steered" if result.get("delivery") == "steer" else "queued"),
                 "delivery": result.get("delivery")}
 
+    # worktree lifecycle --------------------------------------------------------------------------
+    def close_task(self, task_id: str, discard: bool = False, reason: str | None = None) -> dict[str, Any]:
+        """Close a finished task's worktree without losing work.
+
+        1. Uncommitted work is committed on the task branch (``discard`` skips this).
+        2. The worktree folder is removed.
+        3. The branch is deleted only if another non-``rcp/`` branch already contains it, if it
+           has no commits of its own, or if ``discard`` is set. Otherwise it is kept for review.
+        Read-only tasks are simply marked closed. Idempotent; refuses while the task is active.
+        """
+        task = self._task(task_id)
+        if task["closed_at"]:
+            return self._view(task) | {"close": task["close_outcome"]}
+        if task["state"] in ACTIVE:
+            task = self.reconcile_task(task)  # the stored state may be stale
+        if task["state"] in ACTIVE:
+            raise RcpError("TASK_ACTIVE", "cancel or finish the task before closing it", state=task["state"])
+        outcome: dict[str, Any] = {"status": "closed", "discarded": discard, "snapshot_commit": None,
+                                   "worktree_removed": False, "branch": task["branch"], "branch_kept": False,
+                                   "branch_deleted": False, "merged_into": [], "unmerged_commits": None}
+        if task["worktree"]:
+            repo, wt = Path(task["project_dir"]), Path(task["worktree"])
+            if wt.exists():
+                if not discard:
+                    snap = snapshot(wt, f"rcp: save uncommitted work from task {task_id} at close\n\n"
+                                        f"Objective: {short(task['objective'], 200)}")
+                    outcome["snapshot_commit"] = snap["committed"]
+                    left = dirty_files(wt)
+                    if left:
+                        outcome.update(status="needs_attention", left_uncommitted=left,
+                                       large_untracked=snap["skipped_large"])
+                        self.store.event(task_id, "close_blocked", **outcome)
+                        return self._view(task) | {"close": outcome}
+                remove_worktree(repo, wt)
+                outcome["worktree_removed"] = True
+            branch = task["branch"]
+            if branch and branch_exists(repo, branch):
+                merged = contained_in_other_branch(repo, branch)
+                ahead = commits_ahead(repo, branch, task["base_commit"])
+                outcome.update(merged_into=merged, unmerged_commits=0 if merged else ahead)
+                if merged or ahead == 0 or discard:
+                    delete_branch(repo, branch)
+                    outcome["branch_deleted"] = True
+                else:
+                    outcome["branch_kept"] = True
+        task = self.store.update_task(task_id, closed_at=self.clock(), close_outcome=outcome)
+        self.store.event(task_id, "closed", reason=reason, **outcome)
+        return self._view(task) | {"close": outcome}
+
+    def _reopen(self, task: dict[str, Any]) -> dict[str, Any]:
+        """A follow-up to a closed task: restore its worktree from the kept branch."""
+        if task["worktree"]:
+            if not task["branch"] or not branch_exists(Path(task["project_dir"]), task["branch"]):
+                raise RcpError("TASK_CLOSED", "task is closed and its branch was merged or deleted; start a new task",
+                               task_id=task["task_id"])
+            ensure_worktree(Path(task["project_dir"]), self.config.worktree_root, task["project_id"],
+                            task["task_id"])
+        self.store.event(task["task_id"], "reopened")
+        return self.store.update_task(task["task_id"], closed_at=None, close_outcome=None)
+
+    def sweep(self, dry_run: bool = True, older_than_days: float | None = None) -> dict[str, Any]:
+        """Close worktrees of tasks that finished more than ``older_than_days`` ago (default
+        ``worktrees.retention_days``); never discards. Tasks still waiting for review (or in an
+        unknown state) that long are listed for a human instead. Folders under the worktree
+        root with no open task are reported, not touched."""
+        days = float(self.config["worktrees"]["retention_days"] if older_than_days is None else older_than_days)
+        cutoff = self.clock() - days * 86400
+        closed, would_close, attention, blocked = [], [], [], []
+        open_paths = set()
+        for task in self.store.list_tasks(limit=100_000):
+            if task["closed_at"] or not task["worktree"]:
+                continue
+            open_paths.add(str(Path(task["worktree"]).resolve()))
+            when = task["finished_at"] or task["updated_at"]
+            row = {"task_id": task["task_id"], "project_id": task["project_id"], "state": task["state"],
+                   "age_days": round((self.clock() - when) / 86400, 1), "objective": short(task["objective"], 80)}
+            if when > cutoff:
+                continue
+            if task["state"] in TERMINAL:
+                if dry_run:
+                    would_close.append(row)
+                    continue
+                result = self.close_task(task["task_id"], reason=f"sweep: finished more than {days:g} day(s) ago")
+                (blocked if result["close"]["status"] == "needs_attention" else closed).append(
+                    row | {"close": result["close"]})
+            elif task["state"] in PAUSED | {"unknown", "unavailable"}:
+                row["state_reason"] = task["state_reason"]
+                attention.append(row)
+        orphans = []
+        root = self.config.worktree_root
+        if root.is_dir():
+            for project_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+                for wt in sorted(p for p in project_dir.iterdir() if p.is_dir()):
+                    if str(wt.resolve()) not in open_paths:
+                        orphans.append(str(wt))
+        return {"dry_run": dry_run, "older_than_days": days, "closed": closed, "would_close": would_close,
+                "needs_attention": blocked + attention, "untracked_folders": orphans}
+
+    def worktree_report(self) -> dict[str, Any]:
+        """Read-only inventory of every linked worktree of every Git repository under the roots
+        (control-plane and older ones alike), with a suggested disposition for each."""
+        tasks = {str(Path(t["worktree"]).resolve()): t for t in self.store.list_tasks(limit=100_000) if t["worktree"]}
+        root = self.config.worktree_root.resolve()
+        rows = []
+        for repo in git_repos_under(self.config.roots, set(self.config["skip_dirs"])):
+            for wt in list_worktrees(repo):
+                path = Path(wt["path"])
+                task = tasks.get(str(path.resolve())) if path.exists() else tasks.get(str(path))
+                wt["repo"] = repo.name
+                wt["owner"] = "rcp" if path.resolve().is_relative_to(root) else "other"
+                if task:
+                    wt.update(task_id=task["task_id"], task_state=task["state"], closed=bool(task["closed_at"]))
+                # Removing a CLEAN folder loses nothing (its commits stay on the branch); only
+                # uncommitted work, or a detached commit on no branch, needs a human.
+                if not wt["exists"] or wt["prunable"]:
+                    wt["suggest"] = "prune: folder is gone" + ("; branch kept" if wt["branch"] else "")
+                elif wt.get("dirty_files"):
+                    wt["suggest"] = "review: uncommitted work" + (" (in /tmp: may vanish on reboot)"
+                                                                    if wt["in_tmp"] else "")
+                elif wt.get("detached") and not wt.get("merged_into"):
+                    wt["suggest"] = "review: detached commit on no branch"
+                elif wt.get("detached") or wt.get("merged_into") or wt.get("ahead_of_primary_head") == 0:
+                    wt["suggest"] = "remove: clean, work already on another branch"
+                else:
+                    wt["suggest"] = "remove folder, keep branch: clean, unmerged commits"
+                rows.append(wt)
+        counts: dict[str, int] = {}
+        for r in rows:
+            key = r["suggest"].split(":")[0]
+            counts[key] = counts.get(key, 0) + 1
+        return {"counts": counts, "total_bytes": sum(r.get("size_bytes") or 0 for r in rows), "worktrees": rows}
+
     def cancel_task(self, task_id: str, reason: str | None = None) -> dict[str, Any]:
         task = self._task(task_id)
         if task["state"] in TERMINAL:
@@ -400,6 +648,10 @@ class Service:
 
     def _confirm_cancel(self, task: dict[str, Any]) -> dict[str, Any]:
         backend = self._require_backend()
+        if task["session_id"].startswith(PENDING_SESSION):  # adopted task cancelled before its fork existed
+            self.store.event(task["task_id"], "cancelled", confirmed_by="no session yet")
+            return self.store.update_task(task["task_id"], state="cancelled", finished_at=self.clock(), error=None,
+                                          state_reason="cancelled before a session was created")
         try:
             self._checked_identity(task)
             if self.store.turns(task["task_id"]):
@@ -424,7 +676,10 @@ class Service:
             after = self.reconcile_task(task)
             results.append({"task_id": task["task_id"], "before": before, "after": after["state"],
                             "reason": after["state_reason"]})
-        return {"reconciled": results}
+        out: dict[str, Any] = {"reconciled": results}
+        if self.config["worktrees"]["auto_sweep"]:
+            out["sweep"] = self.sweep(dry_run=False)
+        return out
 
     def reconcile_task(self, task: dict[str, Any]) -> dict[str, Any]:
         if task["state"] in TERMINAL:
@@ -448,6 +703,9 @@ class Service:
                 return self.store.update_task(tid, state="unavailable", error=exc.as_dict(),
                                               state_reason="backend unreachable; last known state retained")
             raise
+        if task["source_session_id"]:  # a fork carries the original's history: not this task's turns
+            since = task["created_at"] * 1000
+            messages = [m for m in messages if ((m.get("time") or {}).get("created") or 0) >= since]
         usage = self._record_usage(tid, messages)
         last_sent_ms = task["last_sent_at"] * 1000 if task["last_sent_at"] else None
         backend_state, why = session_backend_state(info, active, permissions, last_sent_ms, len(inbox))
@@ -468,15 +726,22 @@ class Service:
         if backend_state in ("running", "pending"):
             return self.store.update_task(tid, state="running", pending_approvals=[], state_reason=why, error=None)
         if backend_state == "turn_succeeded":
+            # Done = the turn finished, every declared deliverable exists and (write tasks) nothing
+            # is left uncommitted in the worktree. Otherwise pause for review with the reason.
             missing = [d for d in task["deliverables"] if not (Path(task["directory"]) / d).exists()]
-            if task["deliverables"] and not missing:
-                self.store.event(tid, "succeeded", deliverables=task["deliverables"])
-                return self.store.update_task(tid, state="succeeded", pending_approvals=[], finished_at=now,
-                                              state_reason="backend turn succeeded and deliverables present",
-                                              error=None)
-            reason = (f"turn finished but deliverables missing: {', '.join(missing)}" if missing
-                      else "turn finished; no deliverables declared, awaiting review")
-            return self.store.update_task(tid, state="waiting_for_review", pending_approvals=[],
+            dirty = dirty_files(Path(task["worktree"])) if task["worktree"] and Path(task["worktree"]).exists() else []
+            if missing or dirty:
+                parts = ([f"deliverables missing: {', '.join(missing)}"] if missing else []) + \
+                        ([f"uncommitted changes in the worktree ({len(dirty)} file(s): {', '.join(dirty[:5])})"]
+                         if dirty else [])
+                return self.store.update_task(tid, state="waiting_for_review", pending_approvals=[],
+                                              state_reason="turn finished but " + "; ".join(parts), error=None)
+            self.store.event(tid, "succeeded", deliverables=task["deliverables"])
+            reason = ("backend turn succeeded and deliverables present" if task["deliverables"]
+                      else "backend turn succeeded")
+            if task["worktree"]:
+                reason += "; worktree clean"
+            return self.store.update_task(tid, state="succeeded", pending_approvals=[], finished_at=now,
                                           state_reason=reason, error=None)
         if backend_state == "turn_failed":
             return self._handle_failure(task, usage, messages, info)
@@ -601,12 +866,169 @@ class Service:
             raise RcpError("ARTIFACT_NOT_FOUND", "no such artifact", artifact_id=artifact_id)
         return art
 
-    # deferred (P7) ----------------------------------------------------------------------------
-    def search_research(self, **_: Any) -> dict[str, Any]:
-        raise RcpError("NOT_IMPLEMENTED", "research knowledge search arrives in P7")
+    # sessions (any origin) ----------------------------------------------------------------------
+    def _project_for_directory(self, directory: str) -> Project:
+        """The registered project a session location belongs to (its checkout, a subdirectory,
+        or one of its control-plane worktrees). Anything else is outside the research roots."""
+        path = Path(directory).resolve()
+        found = self.registry.discover().projects
+        for project in found.values():
+            if path == project.directory or path.is_relative_to(project.directory):
+                return self.registry.get(project.id)
+        root = self.config.worktree_root.resolve()
+        if path.is_relative_to(root) and len(path.relative_to(root).parts) >= 1:
+            pid = path.relative_to(root).parts[0]
+            if pid in found:
+                return self.registry.get(pid)
+        raise RcpError("PATH_ESCAPE", "session is not in a registered research project", directory=directory)
 
-    def submit_knowledge_candidate(self, **_: Any) -> dict[str, Any]:
-        raise RcpError("NOT_IMPLEMENTED", "knowledge candidates arrive in P7")
+    @staticmethod
+    def _origin(info: dict[str, Any]) -> str:
+        meta = info.get("metadata") or {}
+        if meta.get("rcp_task_id"):
+            return "rcp-adopted" if meta.get("adopted_from") else "rcp"
+        return "fork" if info.get("fork") else ("child" if info.get("parentID") else "human")
+
+    def list_project_sessions(self, project_id: str, limit: int = 30, include_rcp: bool = True,
+                              include_archived: bool = False) -> dict[str, Any]:
+        """OpenCode sessions for a project, whoever started them (you in the TUI/web/phone, or
+        the control plane), newest first. Read-only."""
+        if limit < 1 or limit > 200:
+            raise RcpError("INVALID_ARGUMENT", "limit must be between 1 and 200")
+        project = self.registry.get(project_id)
+        backend = self._require_backend()
+        seen: dict[str, dict[str, Any]] = {}
+        backend_project = backend.ensure_project(str(project.directory)).get("project_id")
+        queries = [{"project": backend_project}] if backend_project else []
+        queries.append({"directory": str(project.directory)})
+        for q in queries:
+            for s in backend.list_sessions(limit=200, **q):
+                seen.setdefault(s["id"], s)
+        active = backend.active_sessions()
+        by_session = {t["session_id"]: t for t in self.store.list_tasks(project_id=project_id, limit=100_000)}
+        rows = []
+        for s in seen.values():
+            times = s.get("time") or {}
+            if times.get("archived") and not include_archived:
+                continue
+            origin = self._origin(s)
+            if origin.startswith("rcp") and not include_rcp:
+                continue
+            task = by_session.get(s["id"])
+            rows.append({"session_id": s["id"], "title": s.get("title"), "origin": origin,
+                         "directory": (s.get("location") or {}).get("directory"),
+                         "busy": s["id"] in active, "outcome": s.get("outcome"),
+                         "created": times.get("created"), "updated": times.get("updated"),
+                         "forked_from": (s.get("fork") or {}).get("sessionID"),
+                         "task_id": task["task_id"] if task else (s.get("metadata") or {}).get("rcp_task_id"),
+                         "attach": ATTACH_HINT.format(session=s["id"])})
+        rows.sort(key=lambda r: r["updated"] or 0, reverse=True)
+        return {"project_id": project_id, "sessions": rows[:limit], "total": len(rows)}
+
+    def read_session(self, session_id: str, limit: int = 40, max_chars: int = 20000) -> dict[str, Any]:
+        """Readable transcript (your messages and the assistant's final text; reasoning and tool
+        calls omitted) of any session in a registered project. Newest text is kept when
+        truncating. Read-only: nothing is sent to the session."""
+        if limit < 1 or limit > 200 or max_chars < 1 or max_chars > 100_000:
+            raise RcpError("INVALID_ARGUMENT", "limit must be 1-200 and max_chars 1-100000")
+        backend = self._require_backend()
+        info = backend.get_session(session_id)
+        if info is None:
+            raise RcpError("SESSION_NOT_FOUND", "no such session", session_id=session_id)
+        project = self._project_for_directory((info.get("location") or {}).get("directory", "/"))
+        entries = []
+        for m in reversed(backend.messages(session_id, limit=limit)):  # API returns newest first
+            kind = m.get("type")
+            if kind == "user":
+                text = m.get("text") or (m.get("payload") or {}).get("text") or ""
+            elif kind == "assistant":
+                text = "".join(c.get("text", "") for c in (m.get("content") or []) if c.get("type") == "text")
+            elif kind == "synthetic":
+                text = m.get("text") or (m.get("payload") or {}).get("text") or ""
+            else:
+                continue
+            if text.strip():
+                entries.append({"role": kind, "message_id": m.get("id"),
+                                "created": (m.get("time") or {}).get("created"), "text": text.strip()})
+        total, kept, truncated = 0, [], False
+        for e in reversed(entries):
+            if total + len(e["text"]) > max_chars:
+                if not kept:
+                    kept.append(e | {"text": e["text"][-max_chars:]})
+                truncated = True
+                break
+            kept.append(e)
+            total += len(e["text"])
+        times = info.get("time") or {}
+        return {"session_id": session_id, "title": info.get("title"), "project_id": project.id,
+                "directory": (info.get("location") or {}).get("directory"), "origin": self._origin(info),
+                "busy": session_id in backend.active_sessions(), "outcome": info.get("outcome"),
+                "updated": times.get("updated"), "messages": kept[::-1], "truncated": truncated}
+
+    def adopt_session(self, session_id: str, objective: str, role: str, idempotency_key: str,
+                      model: str | None = None, deliverables: list[str] | None = None,
+                      requester: str | None = None) -> dict[str, Any]:
+        """Continue an existing session (e.g. one John started) as a control-plane task.
+
+        The session is FORKED; the original is never prompted, moved or changed, and it does
+        not matter whether it is busy. Reader roles keep the fork at the original location with
+        read-only rules. Writer roles move the fork into a new worktree branched from the
+        original checkout's HEAD, with its uncommitted edits carried over. Idempotent on key.
+        """
+        _check_key(idempotency_key)
+        if not objective or not objective.strip():
+            raise RcpError("INVALID_ARGUMENT", "objective is required")
+        deliverables = list(deliverables or [])
+        request_hash = _sha({"adopt": session_id, "objective": objective, "role": role, "model": model,
+                             "deliverables": deliverables})
+        existing = self.store.task_by_key(self.store.db, idempotency_key)
+        if existing:
+            if existing["request_hash"] != request_hash:
+                raise RcpError("IDEMPOTENCY_CONFLICT", "idempotency_key was used for a different request",
+                               task_id=existing["task_id"])
+            task = self._advance(existing) if existing["state"] in ("queued", "starting") else existing
+            return self._view(task, duplicate=True)
+        if not self.config["enable_execution"]:
+            raise RcpError("EXECUTION_DISABLED", "task execution is disabled in the host config")
+        info = self._require_backend().get_session(session_id)
+        if info is None:
+            raise RcpError("SESSION_NOT_FOUND", "no such session", session_id=session_id)
+        source_dir = (info.get("location") or {}).get("directory", "/")
+        project = self._project_for_directory(source_dir)
+        if not project.valid:
+            raise RcpError("INVALID_MANIFEST", "project manifest fails schema validation", errors=project.errors)
+        settings = role_settings(self.config, role)
+        write = bool(settings.get("write"))
+        overlay = project_policy(self.config, project.id, write)
+        if write and not overlay.get("allow_write", False):
+            raise RcpError("WRITE_NOT_ALLOWED", "write roles are not enabled for this project", role=role)
+        provider, model_id = choose_model(self.config, overlay, model)
+        for item in deliverables:
+            relative_inside(project.directory, item)
+        routed = route_project(project.directory, project.manifest, objective)
+        task_id = "t-" + hashlib.sha256(("task\0" + idempotency_key).encode()).hexdigest()[:16]
+        now = self.clock()
+        task = {
+            "task_id": task_id, "idempotency_key": idempotency_key, "request_hash": request_hash,
+            "project_id": project.id, "requester": requester, "objective": objective, "role": role,
+            "agent": settings.get("agent", "build"), "write": int(write),
+            "model_provider": provider, "model_id": model_id, "deliverables": deliverables,
+            "routed_skills": routed["skills"], "profiles": routed["profiles"],
+            "project_dir": str(project.directory), "directory": source_dir,
+            "session_id": PENDING_SESSION + task_id, "source_session_id": session_id,
+            "first_message_id": derive_message_id(task_id, "initial"),
+            "title": f"[rcp] {project.id}: {short(objective)}",
+            "state": "queued", "created_at": now, "updated_at": now,
+        }
+        with self.store.tx() as db:
+            raced = self.store.task_by_key(db, idempotency_key)
+            if raced is None:
+                self.store.insert_task(db, task)
+        if raced is not None:
+            return self.adopt_session(session_id, objective, role, idempotency_key, model, deliverables, requester)
+        self.store.event(task_id, "created", role=role, model=f"{provider}/{model_id}", write=write,
+                         adopted_from=session_id)
+        return self._view(self._advance(self.store.get_task(task_id)))
 
     # helpers ----------------------------------------------------------------------------------
     def _require_backend(self) -> Backend:
@@ -624,10 +1046,11 @@ class Service:
         keys = ("task_id", "project_id", "role", "objective", "state", "state_reason", "review_state",
                 "session_id", "title", "directory", "worktree", "branch", "base_commit", "deliverables",
                 "pending_approvals", "error", "fallback_active", "created_at", "started_at", "deadline_at",
-                "finished_at", "idempotency_key", "requester")
+                "finished_at", "idempotency_key", "requester", "source_session_id", "closed_at")
         out = {k: task.get(k) for k in keys}
         out["model"] = f"{task['model_provider']}/{task['model_id']}"
         out["write"] = bool(task["write"])
+        out["closed"] = bool(task.get("closed_at"))
         out["routed_skills"] = [s["name"] for s in task["routed_skills"]]
         out["attached_skills"] = [s["id"] for s in task["attached_skills"]]
         out["backend"] = {k: (task.get("backend_identity") or {}).get(k) for k in ("version", "pid", "hostname")}

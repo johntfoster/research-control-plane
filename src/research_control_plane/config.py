@@ -23,10 +23,13 @@ from .errors import RcpError
 
 DEFAULT_CONFIG_PATH = "~/.config/research-control-plane/config.yaml"
 
-# Roles from plan §3.3. ``write`` roles get a dedicated worktree; read-only roles run at the
-# project root with edits denied. ``shell`` is the effect applied to shell commands, which
-# cannot be path-confined: read-only roles deny them, write roles must ask.
+# Two roles cover the work: ``reader`` runs at the project root with edits denied; ``writer``
+# gets its own worktree. ``shell`` is the effect applied to shell commands, which cannot be
+# path-confined: readers deny them, writers must ask unless the host config allows them.
+# The six plan-§3.3 names remain accepted as aliases so existing callers keep working.
 DEFAULT_ROLES: dict[str, dict[str, Any]] = {
+    "reader": {"write": False, "agent": "build", "shell": "deny"},
+    "writer": {"write": True, "agent": "build", "shell": "ask"},
     "researcher": {"write": False, "agent": "build", "shell": "deny"},
     "implementer": {"write": True, "agent": "build", "shell": "ask"},
     "math-reviewer": {"write": False, "agent": "build", "shell": "deny"},
@@ -43,7 +46,14 @@ DEFAULTS: dict[str, Any] = {
     "worktree_root": "~/projects/research/.worktrees/rcp",
     "shared_core": "~/projects/research/research-agent-workflows",
     "enable_execution": False,
+    # true: any project with a valid manifest may run READ tasks without a host entry.
+    # Write tasks always need a host entry with allow_write.
+    "default_read_access": False,
     "task_wall_clock_hours": 24,
+    "worktrees": {
+        "retention_days": 2,   # sweep closes finished tasks' worktrees older than this
+        "auto_sweep": False,   # true: every reconcile also sweeps (closing, never discarding)
+    },
     "opencode": {
         "service_file": "~/.config/opencode/service.json",
         "username": "opencode",
@@ -137,6 +147,8 @@ class Config:
             value = d["models"].get(key)
             if (key == "default" or value is not None) and "/" not in str(value):
                 raise RcpError("CONFIG_INVALID", f"models.{key} must be provider/model")
+        if float(d["worktrees"]["retention_days"]) < 0:
+            raise RcpError("CONFIG_INVALID", "worktrees.retention_days must be >= 0")
         if float(d["task_wall_clock_hours"]) <= 0:
             raise RcpError("CONFIG_INVALID", "task_wall_clock_hours must be positive")
 

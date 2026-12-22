@@ -113,6 +113,8 @@ class Project:
             "classification": overlay.get("classification", "unclassified"),
             "enabled": bool(overlay) and overlay.get("classification", "unclassified") != "unclassified",
             "allow_write": bool(overlay.get("allow_write", False)),
+            "read_access": self.valid and ((bool(overlay) and overlay.get("classification", "unclassified")
+                                             != "unclassified") or (not overlay and config["default_read_access"])),
             "next_milestone": self.manifest.get("next_milestone"),
         }
         if with_git:

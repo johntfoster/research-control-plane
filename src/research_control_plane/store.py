@@ -104,10 +104,16 @@ MIGRATIONS: list[str] = [
     """,
     # 2: optional operator-managed delivery address
     "ALTER TABLE artifacts ADD COLUMN delivery_url TEXT;",
+    # 3: worktree closing; tasks adopted from an existing (e.g. human) session by forking it
+    """
+    ALTER TABLE tasks ADD COLUMN closed_at REAL;
+    ALTER TABLE tasks ADD COLUMN close_outcome TEXT;
+    ALTER TABLE tasks ADD COLUMN source_session_id TEXT;
+    """,
 ]
 
 JSON_FIELDS = {"deliverables", "routed_skills", "attached_skills", "profiles", "backend_identity",
-               "pending_approvals", "error", "files", "links", "detail"}
+               "pending_approvals", "error", "files", "links", "detail", "close_outcome"}
 
 
 def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:

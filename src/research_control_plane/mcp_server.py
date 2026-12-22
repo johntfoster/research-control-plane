@@ -24,7 +24,10 @@ INSTRUCTIONS = (
     "Research control plane. Projects come from research-project.yml under the flat research root. "
     "start_project_task needs an idempotency_key; repeating it returns the same task and session. "
     "A finished OpenCode turn is not scientific success: report waiting_for_review / "
-    "waiting_for_approval states as they are."
+    "waiting_for_approval states as they are. Roles: reader (read-only) or writer (own worktree). "
+    "Sessions John starts himself are visible via list_project_sessions/read_session and can be "
+    "continued with adopt_session, which works on a fork and never changes the original. "
+    "Close finished write tasks with close_task; it saves uncommitted work as a commit first."
 )
 
 
@@ -61,8 +64,9 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
         return _result(lambda: svc().get_project_status(project_id))
 
     @server.tool(description="Start an OpenCode task for a project. Idempotent on idempotency_key. "
-                             "Roles: researcher, math-reviewer (read-only); implementer, "
-                             "reproducibility-reviewer, manuscript-editor, publication (own worktree).")
+                             "Roles: reader (read-only, project root) or writer (own worktree on branch "
+                             "rcp/<task-id>). Legacy names still work: researcher, math-reviewer (read); "
+                             "implementer, reproducibility-reviewer, manuscript-editor, publication (write).")
     def start_project_task(project_id: str, objective: str, role: str, idempotency_key: str,
                            model: str | None = None, deliverables: list[str] | None = None) -> CallToolResult:
         return _result(lambda: svc().start_project_task(project_id, objective, role, idempotency_key, model,
@@ -93,6 +97,42 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
     def cancel_task(task_id: str, reason: str | None = None) -> CallToolResult:
         return _result(lambda: svc().cancel_task(task_id, reason))
 
+    @server.tool(description="Close a finished task's worktree: commits any uncommitted work on its branch, "
+                             "removes the folder, deletes the branch only if already merged (or empty). "
+                             "discard=true drops uncommitted work and an unmerged branch: only when John "
+                             "explicitly asked. A later send_task_message re-opens a kept branch.")
+    def close_task(task_id: str, discard: bool = False, reason: str | None = None) -> CallToolResult:
+        return _result(lambda: svc().close_task(task_id, discard, reason))
+
+    @server.tool(description="Close worktrees of tasks finished more than older_than_days ago (default from "
+                             "config); never discards. Lists tasks waiting for review that long. dry_run "
+                             "defaults to true.")
+    def sweep_worktrees(dry_run: bool = True, older_than_days: float | None = None) -> CallToolResult:
+        return _result(lambda: svc().sweep(dry_run, older_than_days))
+
+    @server.tool(description="Read-only inventory of every Git worktree under the research roots "
+                             "(control-plane and older), with uncommitted/merged state and a suggestion.")
+    def worktree_report() -> CallToolResult:
+        return _result(lambda: svc().worktree_report())
+
+    @server.tool(description="OpenCode sessions in a project from any origin (human, rcp, fork), newest first.")
+    def list_project_sessions(project_id: str, limit: int = 30, include_rcp: bool = True) -> CallToolResult:
+        return _result(lambda: svc().list_project_sessions(project_id, limit, include_rcp))
+
+    @server.tool(description="Readable transcript of a session in a research project (user + assistant text; "
+                             "reasoning/tool calls omitted). Read-only.")
+    def read_session(session_id: str, limit: int = 40, max_chars: int = 20000) -> CallToolResult:
+        return _result(lambda: svc().read_session(session_id, limit, max_chars))
+
+    @server.tool(description="Continue an existing session (e.g. one John started) as a task. Works on a FORK; "
+                             "the original is never changed. reader: fork stays in place, read-only. writer: "
+                             "fork moves to a new worktree from the original checkout's HEAD with its "
+                             "uncommitted edits carried over. Idempotent on idempotency_key.")
+    def adopt_session(session_id: str, objective: str, role: str, idempotency_key: str,
+                      model: str | None = None, deliverables: list[str] | None = None) -> CallToolResult:
+        return _result(lambda: svc().adopt_session(session_id, objective, role, idempotency_key, model,
+                                                   deliverables, requester="mcp"))
+
     @server.tool(description="List artifact records.")
     def list_artifacts(project_id: str | None = None, task_id: str | None = None, limit: int = 50,
                        cursor: int = 0) -> CallToolResult:
@@ -110,15 +150,6 @@ def create_server(service_factory: Callable[[], Service]) -> MCPServer:
         return _result(lambda: svc().register_artifact(task_id, {
             "kind": kind, "relative_path": relative_path, "title": title, "build_profile": build_profile,
             "links": links or {}, "delivery_url": delivery_url}))
-
-    @server.tool(description="Not implemented until P7.")
-    def search_research(query: str, project_ids: list[str] | None = None) -> CallToolResult:
-        return _result(lambda: svc().search_research(query=query, project_ids=project_ids))
-
-    @server.tool(description="Not implemented until P7.")
-    def submit_knowledge_candidate(project_id: str, claim: str, evidence: str,
-                                   classification: str) -> CallToolResult:
-        return _result(lambda: svc().submit_knowledge_candidate(project_id=project_id))
 
     return server
 

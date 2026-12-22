@@ -149,7 +149,19 @@ class OpenCodeBackend:
             raise
 
     def list_sessions(self, **params: Any) -> list[dict[str, Any]]:
-        return self.request("GET", "/api/session", params=params)
+        return self.request("GET", "/api/session", params={k: str(v) for k, v in params.items()}) or []
+
+    def fork_session(self, session_id: str) -> dict[str, Any]:
+        """Copy a session's full history into a new, unlinked session (no parentID, so the
+        copy never wakes the original). The copy inherits the original's location, model,
+        metadata and permissions; callers must replace the permissions before prompting."""
+        return self.request("POST", f"/api/session/{session_id}/fork", json_body={})
+
+    def move_session(self, session_id: str, directory: str) -> None:
+        self.request("POST", f"/api/session/{session_id}/move", json_body={"directory": directory})
+
+    def set_agent(self, session_id: str, agent: str) -> None:
+        self.request("POST", f"/api/session/{session_id}/agent", json_body={"agent": agent})
 
     def active_sessions(self) -> set[str]:
         return set((self.request("GET", "/api/session/active") or {}).keys())
